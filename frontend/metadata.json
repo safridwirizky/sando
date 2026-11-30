@@ -1,0 +1,8 @@
+{
+  "name": "SANDO Rote Ndao",
+  "description": "Sistem Analisis dan Monitoring Data Inovasi Kabupaten Rote Ndao",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

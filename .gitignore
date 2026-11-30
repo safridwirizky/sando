@@ -1,0 +1,31 @@
+# Backend (FastAPI)
+backend/.env
+backend/.venv/
+backend/media/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+
+# Frontend (Vite/React)
+frontend/node_modules/
+frontend/dist/
+
+# Editor / OS
+.DS_Store
+*.swp
+
+# Backup files
+*.bak
+
+# Documents
+*.docx
+
+# Docker files
+docker-compose.yml
+.dockerignore
+Dockerfile
+nginx.conf
+
+# Patch files
+*.patch

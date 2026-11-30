@@ -1,0 +1,37 @@
+[project]
+name = "sando-backend"
+version = "0.2.0"
+description = "SANDO (SIMONDA) — API pemantauan inovasi daerah Kabupaten Rote Ndao (FastAPI async + PostgreSQL)"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.118",
+    "sqlalchemy[asyncio]>=2.0.44",   # extra asyncio membawa greenlet; SQLAlchemy 2.1 tidak lagi memasangnya otomatis
+    "asyncpg>=0.31",
+    "alembic>=1.16",
+    "pwdlib[argon2]>=0.2.1",
+    "pyjwt[crypto]>=2.10",
+    "httpx>=0.28",           # klien HTTP ke Esa Office (OIDC); ikut terpasang lewat fastapi[standard]
+    # Di luar daftar tumpukan utama, dibawa dari versi Django:
+    "python-dotenv>=1.0",    # backend/.env
+    "python-docx>=1.1",      # ekspor rekap Word
+    "pdfplumber>=0.11",      # perintah import-data (laporan PDF)
+    "boto3>=1.35",           # Cloudflare R2 (kompatibel S3), hanya dipakai bila R2_* diisi
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=1.0",
+]
+
+[tool.uv]
+# Aplikasi, bukan pustaka: tidak ada [build-system]; `uv sync` hanya memasang dependensi.
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+pythonpath = ["."]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
