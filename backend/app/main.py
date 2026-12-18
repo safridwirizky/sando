@@ -109,8 +109,9 @@ def create_app(
     if cfg.debug and not cfg.r2_aktif:
         # Berkas unggahan dilayani dari folder lokal hanya saat pengembangan; di produksi
         # berkas ada di R2 dan diunduh lewat URL bertanda tangan.
-        cfg.media_root.mkdir(parents=True, exist_ok=True)
-        app.mount("/media", StaticFiles(directory=cfg.media_root), name="media")
+        if not cfg.r2_endpoint_url:
+            cfg.media_root.mkdir(parents=True, exist_ok=True)
+            app.mount("/media", StaticFiles(directory=cfg.media_root), name="media")
     return app
 
 

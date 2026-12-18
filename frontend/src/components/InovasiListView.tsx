@@ -271,9 +271,17 @@ export const InovasiListView: React.FC<InovasiListViewProps> = ({
                 </div>
 
                 <div className="flex items-center space-x-2">
-                  {item.layak ? (
+                  {/* Operator dinilai dengan IIPD (tanpa syarat umur); admin/verifikator dengan IID kabupaten. */}
+                  {user?.bisa_verifikasi && item.layak && !item.layak_iid ? (
+                    <span
+                      className="text-[11px] font-bold text-sky-700 bg-sky-50 px-2 py-1 rounded"
+                      title="Memenuhi syarat IIPD, tetapi syarat umur IID kabupaten belum terpenuhi."
+                    >
+                      Layak IIPD saja
+                    </span>
+                  ) : (user?.bisa_verifikasi ? item.layak_iid : item.layak) ? (
                     <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded">
-                      Layak IGA
+                      {user?.bisa_verifikasi ? 'Layak IID' : 'Layak IGA'}
                     </span>
                   ) : (
                     <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-1 rounded flex items-center space-x-1">

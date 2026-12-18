@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { InovasiDetail, NilaiBukti, UserProfile } from '../types';
 import {
+  NOMOR_KEMANFAATAN,
   BASIS_KEMANFAATAN,
   PARAMETER_KEMANFAATAN,
   KLASIFIKASI_KEMATANGAN,
@@ -86,7 +87,7 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
   const [deletingBerkasId, setDeletingBerkasId] = useState<number | null>(null);
 
   // Berkas/tautan/pilihan yang berubah di server (mis. berkas dihapus) bisa
-  // melepas status verifikasi baris ini (lihat NilaiSID.verifikasi_efektif di
+  // melepas status verifikasi baris ini (lihat penilaian.verifikasi_efektif di
   // backend). selectedIndikator adalah salinan lokal yang diambil saat modal
   // dibuka, jadi begitu inovasi.bukti diperbarui dari server, sinkronkan
   // ulang baris yang sedang dibuka supaya status/catatan yang tampil tidak basi.
@@ -241,15 +242,39 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
               Status: {inovasi.status}
             </span>
 
+            {inovasi.tahapan !== 'penerapan' && (
+              <span
+                className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200"
+                title="IID maupun IIPD hanya menghitung inovasi pada tahap Penerapan: skor 20 indikatornya dan indikator Jumlah Inovasi."
+              >
+                Belum dihitung (bukan tahap Penerapan)
+              </span>
+            )}
+
+            {/* Operator hanya mengenal IIPD (tanpa syarat umur); admin/verifikator melihat kelayakan IIPD dan IID. */}
             {inovasi.layak ? (
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Layak IGA Kemendagri
+                {user?.bisa_verifikasi ? 'Layak IIPD' : 'Memenuhi Syarat IGA'}
               </span>
             ) : (
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                Belum Memenuhi Syarat
+                {user?.bisa_verifikasi ? 'Belum Layak IIPD' : 'Belum Memenuhi Syarat'}
               </span>
             )}
+
+            {user?.bisa_verifikasi &&
+              (inovasi.layak_iid ? (
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Layak IID
+                </span>
+              ) : (
+                <span
+                  className="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                  title={(inovasi.masalah_umur ?? []).join(' ') || 'Belum memenuhi syarat kelayakan IID.'}
+                >
+                  Belum Layak IID
+                </span>
+              ))}
 
             <span
               className={`px-3 py-1 rounded-full text-xs font-bold border ${
@@ -278,12 +303,26 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
             <span className="font-bold text-slate-800 capitalize">{inovasi.jenis.replace('_', ' ')}</span>
           </div>
           <div>
-            <span className="text-slate-400 block font-medium">Skor SID Terverifikasi</span>
+            <span className="text-slate-400 block font-medium">Skor SIPD Terverifikasi</span>
             <span className="font-bold text-emerald-600 text-sm">
               {inovasi.skor_terverifikasi} / 111 ({inovasi.persen_terverifikasi}%)
             </span>
           </div>
         </div>
+
+        {/* Syarat umur hanya berlaku pada IID Kabupaten, jadi hanya admin/verifikator yang perlu melihatnya. */}
+        {user?.bisa_verifikasi && (inovasi.masalah_umur ?? []).length > 0 && (
+          <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+            <div className="font-bold">
+              Syarat umur IID belum terpenuhi &mdash; tidak dihitung pada IID Kabupaten, tetap dihitung pada IIPD.
+            </div>
+            <ul className="list-disc pl-5 space-y-0.5">
+              {(inovasi.masalah_umur ?? []).map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Verification Alert Banner */}
         {user?.bisa_verifikasi && inovasi.status === 'diajukan' && (
@@ -327,7 +366,7 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Penilaian 20 Indikator SID ({inovasi.skor_terverifikasi} / 111 Poin)
+          Penilaian 20 Indikator SIPD ({inovasi.skor_terverifikasi} / 111 Poin)
         </button>
 
         <button
@@ -342,7 +381,7 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
         </button>
       </div>
 
-      {/* TAB 1: 20 Indikator SID Assessment */}
+      {/* TAB 1: 20 Indikator SIPD Assessment */}
       {activeTab === 'indikator' && (
         <div className="space-y-4">
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
@@ -501,8 +540,16 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
               </button>
             </div>
 
-            {/* Basis Ukur (khusus indikator 33: Kemanfaatan Inovasi, 6 basis a-f) */}
-            {selectedIndikator.nomor === 33 && (
+            {/* Petunjuk bukti dukung menurut juknis (kolom "Bukti Dukung" Bab IX) */}
+            {selectedIndikator.panduan && (
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-100 text-xs text-sky-900">
+                <span className="font-bold">Bukti dukung yang diminta: </span>
+                {selectedIndikator.panduan}
+              </div>
+            )}
+
+            {/* Basis Ukur (khusus indikator 18: Kemanfaatan Inovasi, 6 basis a-f) */}
+            {selectedIndikator.nomor === NOMOR_KEMANFAATAN && (
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700">
                   Basis Ukur Kemanfaatan (wajib pilih salah satu):
@@ -533,7 +580,7 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
 
               {(() => {
                 const [p1, p2, p3] =
-                  selectedIndikator.nomor === 33
+                  selectedIndikator.nomor === NOMOR_KEMANFAATAN
                     ? PARAMETER_KEMANFAATAN[editBasisUkur || 'a']
                     : [selectedIndikator.parameter_1, selectedIndikator.parameter_2, selectedIndikator.parameter_3];
                 return [

@@ -81,11 +81,13 @@ async def opd_dari(db: Any, kode: str) -> Any:
     return await ambil(db, OPD, OPD.kode == kode)
 
 
-async def indikator(db: Any, tahun: int, nomor: int, sub: str = "") -> Any:
+async def indikator(db: Any, tahun: int, nomor: int, sub: str = "", *, aspek: str = "sid") -> Any:
+    """Indikator ``aspek`` ("sid" = SIPD, bawaan, atau "spd") bernomor ``nomor`` pada periode ``tahun``:
+    nomor 1-6 ada pada kedua aspek, jadi nomor saja tidak cukup."""
     from app.models import Indikator, Periode
 
     return await ambil(
-        db, Indikator, Indikator.nomor == nomor, Indikator.sub == sub,
+        db, Indikator, Indikator.aspek == aspek, Indikator.nomor == nomor, Indikator.sub == sub,
         Indikator.periode_id == Periode.id, Periode.tahun == tahun)
 
 

@@ -21,11 +21,22 @@ frontend/dist/
 # Documents
 *.docx
 
-# Docker files
+# Docker files: diabaikan di mana pun, kecuali tiga berkas Docker SANDO di bawah.
+# Render membangun image dari repositori ini, jadi ketiganya harus ikut ter-commit.
 docker-compose.yml
 .dockerignore
 Dockerfile
 nginx.conf
+!/docker-compose.yml
+!/backend/Dockerfile
+!/backend/.dockerignore
+
+# Rahasia lokal (jangan di-commit)
+/.env
+frontend/.env.local
 
 # Patch files
 *.patch
+
+# Unknown files
+*.Identifier

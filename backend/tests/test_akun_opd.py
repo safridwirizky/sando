@@ -7,7 +7,7 @@ dilewati.
 from typing import Any
 
 from tests.conftest_db import SANDI
-from tests.fabrik import Api, Dunia, Pihak, ambil, buat_inovasi, hitung, masuk
+from tests.fabrik import Api, Dunia, Pihak, ambil, buat_inovasi, buat_pengguna, hitung, masuk
 
 USERNAME = "uji_akun_baru"
 SANDI_AWAL = "SandiPanjang123"
@@ -174,3 +174,92 @@ async def test_tindakan_akun_tercatat_tanpa_membocorkan_sandi(db: Any, dunia: Du
     for baris in (await db.execute(select(LogAktivitas))).scalars():
         isi = f"{baris.aksi} {baris.objek} {baris.ringkasan}"
         assert SANDI_AWAL not in isi and SANDI_BARU not in isi
+
+
+# ------------------------------------------------------------------ Admin OPD (is_admin_opd)
+
+async def test_akun_baru_bukan_admin_opd_kecuali_dibuat_demikian(
+        db: Any, dunia: Dunia, pihak: Pihak, klien: Any) -> None:
+    """Bawaan: operator baru BUKAN Admin OPD, jadi tak boleh membuka Satuan Perangkat Daerah OPD-nya; admin
+    boleh menetapkannya sejak pembuatan."""
+    from app.models import Pengguna
+
+    r = await buat_akun(pihak.vr, dunia)
+    assert r.status_code == 201 and r.json()["is_admin_opd"] is False
+    r = await buat_akun(pihak.vr, dunia, username="uji_admin_opd", is_admin_opd=True)
+    assert r.status_code == 201 and r.json()["is_admin_opd"] is True
+    assert (await ambil(db, Pengguna, Pengguna.username == USERNAME)).is_admin_opd is False
+    assert (await ambil(db, Pengguna, Pengguna.username == "uji_admin_opd")).is_admin_opd is True
+
+    biasa, admin_opd = await masuk(klien, USERNAME, SANDI_AWAL), await masuk(klien, "uji_admin_opd", SANDI_AWAL)
+    assert (await biasa.get("/api/auth/saya")).json()["is_admin_opd"] is False
+    assert (await admin_opd.get("/api/auth/saya")).json()["is_admin_opd"] is True
+    assert (await biasa.get("/api/spd-opd")).status_code == 403
+    assert (await admin_opd.get("/api/spd-opd")).status_code == 200
+
+
+async def test_verifikator_menetapkan_dan_mencabut_admin_opd(db: Any, dunia: Dunia, pihak: Pihak, klien: Any) -> None:
+    from app.models import LogAktivitas
+
+    akun = (await buat_akun(pihak.vr, dunia)).json()
+    baru = await masuk(klien, USERNAME, SANDI_AWAL)                               # sudah memegang token
+    jalur = f"/api/akun-opd/{akun['id']}/admin-opd"
+    assert (await baru.get("/api/spd-opd")).status_code == 403
+
+    r = await pihak.vr.put(jalur, {"is_admin_opd": True})
+    assert r.status_code == 200, r.text[:200]
+    assert r.json()["is_admin_opd"] is True and r.json()["username"] == USERNAME and r.json()["opd"]["kode"] == "DINKES"
+    assert (await baru.get("/api/spd-opd")).status_code == 200                    # berlaku segera, token yang sama
+    assert (await pihak.vr.put(jalur, {"is_admin_opd": True})).status_code == 200  # diulang: tetap sama
+    daftar = {a["username"]: a for a in (await pihak.vr.get("/api/akun-opd")).json()}
+    assert daftar[USERNAME]["is_admin_opd"] is True
+
+    r = await pihak.vr.put(jalur, {"is_admin_opd": False})
+    assert r.status_code == 200 and r.json()["is_admin_opd"] is False
+    assert (await baru.get("/api/spd-opd")).status_code == 403                    # dicabut: ditolak lagi
+    assert (await baru.get("/api/auth/saya")).json()["is_admin_opd"] is False
+
+    assert await hitung(db, LogAktivitas, LogAktivitas.aksi == "jadikan Admin OPD") == 2
+    assert await hitung(db, LogAktivitas, LogAktivitas.aksi == "cabut Admin OPD") == 1
+
+
+async def test_menetapkan_admin_opd_hanya_oleh_admin_atau_verifikator(
+        db: Any, dunia: Dunia, pihak: Pihak, klien: Any) -> None:
+    """Admin OPD tidak bisa mengangkat dirinya sendiri atau orang lain; akun tanpa token ditolak; admin boleh;
+    hanya akun operator yang bisa ditandai."""
+    from app import konstanta as k
+    from app.models import Pengguna
+
+    akun = (await buat_akun(pihak.vr, dunia)).json()
+    jalur = f"/api/akun-opd/{akun['id']}/admin-opd"
+    for api in (pihak.op, await masuk(klien, USERNAME, SANDI_AWAL)):               # Admin OPD dan operator biasa
+        assert (await api.put(jalur, {"is_admin_opd": True})).status_code == 403
+    assert (await Api(klien).put(jalur, {"is_admin_opd": True})).status_code == 401
+    assert (await ambil(db, Pengguna, Pengguna.username == USERNAME)).is_admin_opd is False
+
+    await buat_pengguna(db, "uji_admin", peran=k.ADMIN)
+    admin = await masuk(klien, "uji_admin")
+    assert (await admin.put(jalur, {"is_admin_opd": True})).status_code == 200
+    assert (await ambil(db, Pengguna, Pengguna.username == USERNAME)).is_admin_opd is True
+
+    verifikator = await ambil(db, Pengguna, Pengguna.username == "uji_verif")
+    assert verifikator is not None
+    assert (await pihak.vr.put(f"/api/akun-opd/{verifikator.id}/admin-opd", {"is_admin_opd": True})).status_code == 404
+    assert (await pihak.vr.put("/api/akun-opd/999999/admin-opd", {"is_admin_opd": True})).status_code == 404
+    assert (await pihak.vr.put(jalur, {})).status_code == 422                       # isian wajib ada
+    assert (await ambil(db, Pengguna, Pengguna.username == "uji_verif")).is_admin_opd is False
+
+
+async def test_akun_esa_office_ditandai_di_daftar_dan_admin_opd_diatur_admin(
+        db: Any, dunia: Dunia, pihak: Pihak, klien: Any) -> None:
+    """Akun yang masuk lewat Esa Office tampil dengan ``esa_office`` (tanpa sandi lokal) dan bukan Admin OPD;
+    adminlah yang menetapkannya -- bendera itu tak datang dari Esa Office."""
+    esa = await buat_pengguna(db, "asn_esa", opd=dunia.opd["DINKES"], sandi=None,
+                              identity_provider="esa-office", external_subject="sub-asn-1")
+    daftar = {a["username"]: a for a in (await pihak.vr.get("/api/akun-opd")).json()}
+    assert daftar["asn_esa"]["esa_office"] is True and daftar["asn_esa"]["is_admin_opd"] is False
+    assert daftar["uji_dinkes"]["esa_office"] is False                              # akun sandi lokal
+
+    r = await pihak.vr.put(f"/api/akun-opd/{esa.id}/admin-opd", {"is_admin_opd": True})
+    assert r.status_code == 200 and r.json()["esa_office"] is True and r.json()["is_admin_opd"] is True
+    assert (await (await masuk(klien, "uji_dinkes")).get("/api/auth/saya")).json()["is_admin_opd"] is True

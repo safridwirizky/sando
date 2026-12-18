@@ -111,5 +111,6 @@ async def saya(pengguna: PenggunaLogin) -> dict:
     return {
         "id": pengguna.id, "username": pengguna.username, "nama": pengguna.nama_tampil,
         "peran": pengguna.peran, "bisa_verifikasi": pengguna.bisa_verifikasi,
+        "is_admin_opd": pengguna.is_admin_opd,
         "opd": opd_ringkas(pengguna.opd) if pengguna.opd else None,
     }

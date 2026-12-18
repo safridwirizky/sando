@@ -1,7 +1,9 @@
 """Penyimpanan berkas bukti dukung: folder lokal (dev) atau Cloudflare R2 (kompatibel S3).
 
 Berkas yang diunggah tidak pernah ditimpa: tiap berkas mendapat kunci unik
-(``bukti/<tahun>/<kode OPD>/<id inovasi>/<token>-<nama aman>``). Di basis data hanya kunci itu
+(``bukti/<tahun>/<kode OPD>/<id inovasi>/<token>-<nama aman>``; bukti SPD pemda tingkat kabupaten
+``spd/<tahun>/<token>-<nama aman>`` dan bukti SPD perangkat daerah
+``spd/<tahun>/<kode OPD>/<token>-<nama aman>``). Di basis data hanya kunci itu
 yang disimpan; alamat unduhan dibuat dari kunci (``url``): ``/media/<kunci>`` untuk folder
 lokal, URL bertanda tangan berlaku 1 jam untuk R2 (bucket privat -- bukti dukung berisi
 dokumen pemerintah, bukan untuk diakses publik).
@@ -60,7 +62,13 @@ def kunci_bukti(tahun: int, kode_opd: str, inovasi_id: int, nama: str | None) ->
 
 
 def kunci_spd(tahun: int, nama: str | None) -> str:
+    """Bukti Satuan *Pemerintah* Daerah (tingkat kabupaten, IID)."""
     return f"spd/{tahun}/{secrets.token_hex(8)}-{nama_aman(nama)}"
+
+
+def kunci_spd_opd(tahun: int, kode_opd: str, nama: str | None) -> str:
+    """Bukti Satuan *Perangkat* Daerah (satu Perangkat Daerah, IIPD)."""
+    return f"spd/{tahun}/{_segmen(kode_opd)}/{secrets.token_hex(8)}-{nama_aman(nama)}"
 
 
 def tipe_isi(nama: str | None) -> str | None:

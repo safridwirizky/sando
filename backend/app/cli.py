@@ -26,10 +26,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from . import iga
 from . import konstanta as k
 from .config import WITA, ConfigError, Settings
 
 PERINTAH_ALEMBIC = "uv run alembic upgrade head"
+
+# ``indikator-panduan --aspek``: ketiga aspek sama-sama bernomor mulai 1.
+ASPEK_PANDUAN = {"spd": k.SPD, "spd-pd": k.SPD_PD, "sipd": k.SID}
+LABEL_ASPEK_PANDUAN = {k.SPD: "SPD pemda", k.SPD_PD: "SPD perangkat daerah", k.SID: "SIPD"}
 
 
 class GalatPerintah(Exception):
@@ -193,8 +198,11 @@ async def perintah_seed(ctx: Konteks, args: argparse.Namespace) -> None:
                   "Catat sekarang, lalu ganti setelah masuk pertama kali (pengguna-sandi).\n")
     else:
         ctx.cetak("Akun administrator sudah ada, dilewati.")
-    ctx.cetak(f"Ingat: laporkan minimal {hasil.periode.pembagi_minimal} inovasi dan minimal "
-              f"{hasil.periode.min_urusan_yandas} dari 6 urusan wajib pelayanan dasar.")
+    ctx.cetak("Akun operator hasil seed ditandai Admin OPD (boleh mengisi Satuan Perangkat Daerah OPD-nya). "
+              "Pegawai yang masuk lewat Esa Office bukan Admin OPD sampai ditetapkan: pengguna-ubah USERNAME "
+              "--admin-opd (atau lewat menu Kelola Akun).")
+    ctx.cetak("Ingat: IIPD dihitung per Perangkat Daerah/Unit Pelaksana. Unit yang dinilai sendiri (UPTD, "
+              "Puskesmas, SD, SMP) didaftarkan dulu sebagai OPD: opd-tambah KODE \"NAMA\".")
 
 
 # ------------------------------------------------------------------ OPD
@@ -212,6 +220,29 @@ async def perintah_opd_daftar(ctx: Konteks, args: argparse.Namespace) -> None:
         ("KODE", "NAMA", "ID ESA OFFICE", "AKTIF", "AKUN"),
         [(o.kode, o.nama, o.esa_id or "-", "ya" if o.aktif else "tidak", n) for o, n in baris])))
     ctx.cetak(f"\n{len(baris)} OPD.")
+
+
+async def perintah_opd_tambah(ctx: Konteks, args: argparse.Namespace) -> None:
+    """Daftarkan Perangkat Daerah/Unit Pelaksana baru. IIPD dihitung per baris OPD, jadi unit yang dinilai
+    sendiri (UPTD, Puskesmas, SD, SMP -- juknis Bab V) perlu menjadi satu OPD tersendiri."""
+    from sqlalchemy import func, select
+
+    from .models import OPD, catat
+
+    kode, nama = args.kode.strip().upper(), " ".join(args.nama.split())
+    if not kode or not nama or any(c.isspace() for c in kode):
+        raise GalatPerintah("KODE (tanpa spasi) dan NAMA tidak boleh kosong.")
+    if len(kode) > 20 or len(nama) > 150:
+        raise GalatPerintah("KODE paling panjang 20 karakter dan NAMA paling panjang 150 karakter.")
+    ada = (await ctx.db.execute(select(OPD).where(func.lower(OPD.kode) == kode.lower()))).scalar_one_or_none()
+    if ada is not None:
+        raise GalatPerintah(f"Kode '{ada.kode}' sudah dipakai OPD '{ada.nama}'.")
+    singkatan = (args.singkatan or kode).strip()[:40]
+    ctx.db.add(OPD(kode=kode, nama=nama, singkatan=singkatan))
+    catat(ctx.db, None, "tambah OPD (CLI)", kode, nama)
+    await ctx.db.commit()
+    ctx.cetak(f"OPD {kode} ({nama}) ditambahkan. Buat akun operatornya, mis.: "
+              f"pengguna-buat {kode.lower()} --opd {kode}")
 
 
 async def perintah_opd_esa_id(ctx: Konteks, args: argparse.Namespace) -> None:
@@ -242,16 +273,18 @@ async def perintah_periode_daftar(ctx: Konteks, args: argparse.Namespace) -> Non
 
     from .models import Indikator, Inovasi, Periode
 
-    n_ind = select(Indikator.periode_id, func.count().label("n")).group_by(Indikator.periode_id).subquery()
+    n_ind = (select(Indikator.periode_id, func.count().label("n")).where(Indikator.aktif.is_(True))
+             .group_by(Indikator.periode_id).subquery())          # indikator nonaktif tak dihitung
     n_inv = select(Inovasi.periode_id, func.count().label("n")).group_by(Inovasi.periode_id).subquery()
     baris = (await ctx.db.execute(
         select(Periode, func.coalesce(n_ind.c.n, 0), func.coalesce(n_inv.c.n, 0))
         .outerjoin(n_ind, n_ind.c.periode_id == Periode.id).outerjoin(n_inv, n_inv.c.periode_id == Periode.id)
         .order_by(Periode.tahun.desc()))).all()
     ctx.cetak("\n".join(tabel(
-        ("TAHUN", "AKTIF", "PEMBAGI", "MIN URUSAN", "BUKA", "TUTUP", "INDIKATOR", "INOVASI"),
-        [(p.tahun, "ya" if p.aktif else "-", p.pembagi_minimal, p.min_urusan_yandas, p.window_buka or "-",
-          p.window_tutup or "-", a, b) for p, a, b in baris])))
+        ("TAHUN", "AKTIF", "BUKA", "TUTUP", "INDIKATOR", "INOVASI", "PEMBAGI IID", "URUSAN IID"),
+        [(p.tahun, "ya" if p.aktif else "-", p.window_buka or "-", p.window_tutup or "-", a, b,
+          p.pembagi_minimal, p.min_urusan_yandas)
+         for p, a, b in baris])))
 
 
 async def perintah_periode_buat(ctx: Konteks, args: argparse.Namespace) -> None:
@@ -264,13 +297,35 @@ async def perintah_periode_buat(ctx: Konteks, args: argparse.Namespace) -> None:
         raise GalatPerintah(f"Periode {args.tahun} sudah ada (aktifkan dengan periode-aktifkan, "
                             "segarkan katalognya dengan indikator-muat).")
     periode, _ = await seed.siapkan_periode(
-        ctx.db, args.tahun, aktifkan=args.aktif, pembagi_minimal=args.pembagi, min_urusan_yandas=args.min_urusan,
-        window_buka=args.buka, window_tutup=args.tutup, catatan=args.catatan)
+        ctx.db, args.tahun, aktifkan=args.aktif, window_buka=args.buka, window_tutup=args.tutup,
+        catatan=args.catatan, pembagi_minimal=args.pembagi, min_urusan_yandas=args.min_urusan)
     jumlah = await seed.muat_indikator(ctx.db, periode)
     await ctx.db.commit()
-    ctx.cetak(f"Periode {periode.tahun} dibuat{' dan diaktifkan' if periode.aktif else ''} "
-              f"(pembagi {periode.pembagi_minimal}, minimal {periode.min_urusan_yandas} urusan pelayanan dasar). "
-              f"{jumlah} baris indikator dimuat.")
+    ctx.cetak(f"Periode {periode.tahun} dibuat{' dan diaktifkan' if periode.aktif else ''}. "
+              f"{jumlah} baris indikator (SPD pemda {len(iga.SPD)}, SPD perangkat daerah {len(iga.SPD_PD)}, "
+              f"SIPD {len(iga.SID)}) dimuat. IID: pembagi minimal {periode.pembagi_minimal}, "
+              f"minimal {periode.min_urusan_yandas} urusan wajib pelayanan dasar.")
+
+
+async def perintah_periode_iid(ctx: Konteks, args: argparse.Namespace) -> None:
+    from .models import catat
+
+    periode = await _periode(ctx.db, args.tahun)
+    perubahan: list[str] = []
+    if args.pembagi is not None:
+        periode.pembagi_minimal = args.pembagi
+        perubahan.append(f"pembagi minimal={args.pembagi}")
+    if args.min_urusan is not None:
+        periode.min_urusan_yandas = args.min_urusan
+        perubahan.append(f"minimal urusan={args.min_urusan}")
+    if not perubahan:                                  # tanpa opsi: hanya menampilkan nilai yang berlaku
+        ctx.cetak(f"Periode {periode.tahun}: pembagi minimal {periode.pembagi_minimal}, minimal "
+                  f"{periode.min_urusan_yandas} urusan wajib pelayanan dasar. Beri --pembagi dan/atau "
+                  "--min-urusan untuk mengubahnya.")
+        return
+    catat(ctx.db, None, "ubah parameter IID periode (CLI)", periode.tahun, ", ".join(perubahan))
+    await ctx.db.commit()
+    ctx.cetak(f"Parameter IID periode {periode.tahun} diperbarui: {', '.join(perubahan)}.")
 
 
 async def perintah_periode_aktifkan(ctx: Konteks, args: argparse.Namespace) -> None:
@@ -289,7 +344,7 @@ async def perintah_indikator_muat(ctx: Konteks, args: argparse.Namespace) -> Non
     jumlah = await seed.muat_indikator(ctx.db, periode)
     await ctx.db.commit()
     ctx.cetak(f"{jumlah} baris indikator periode {periode.tahun} dimuat ulang dari katalog "
-              "(kolom 'panduan' tidak diubah).")
+              "(kolom 'panduan' hanya diisi bila masih kosong).")
 
 
 async def perintah_indikator_panduan(ctx: Konteks, args: argparse.Namespace) -> None:
@@ -309,13 +364,21 @@ async def perintah_indikator_panduan(ctx: Konteks, args: argparse.Namespace) -> 
     periode = await _periode(ctx.db, args.tahun)
     kode = args.kode.strip().lower()
     daftar = (await ctx.db.execute(select(Indikator).where(Indikator.periode_id == periode.id))).scalars().all()
-    ditemukan = [i for i in daftar if i.kode.lower() == kode]
+    aspek = ASPEK_PANDUAN.get(args.aspek or "")
+    ditemukan = [i for i in daftar if i.kode.lower() == kode and (aspek is None or i.aspek == aspek)
+                 and i.aktif]
     if not ditemukan:
         raise GalatPerintah(f"Indikator '{args.kode}' tidak ada pada periode {periode.tahun}.")
-    ditemukan[0].panduan = teks.strip()
-    catat(ctx.db, None, "ubah panduan indikator (CLI)", ditemukan[0].kode, f"periode {periode.tahun}")
+    if len(ditemukan) > 1:      # ketiga aspek sama-sama bernomor 1, 2, ...
+        raise GalatPerintah(f"Kode '{args.kode}' dipakai lebih dari satu aspek ({', '.join(sorted(i.aspek for i in ditemukan))}"
+                            "): tambahkan --aspek spd (Satuan Pemerintah Daerah), --aspek spd-pd (Satuan "
+                            "Perangkat Daerah), atau --aspek sipd.")
+    ind = ditemukan[0]
+    ind.panduan = teks.strip()
+    catat(ctx.db, None, "ubah panduan indikator (CLI)", f"{ind.aspek}/{ind.kode}", f"periode {periode.tahun}")
     await ctx.db.commit()
-    ctx.cetak(f"Panduan indikator {ditemukan[0].kode} (periode {periode.tahun}) diperbarui.")
+    ctx.cetak(f"Panduan indikator {LABEL_ASPEK_PANDUAN[ind.aspek]} {ind.kode} "
+              f"(periode {periode.tahun}) diperbarui.")
 
 
 # ------------------------------------------------------------------ pengguna
@@ -333,9 +396,10 @@ async def perintah_pengguna_daftar(ctx: Konteks, args: argparse.Namespace) -> No
         kueri = kueri.where(OPD.id == (await _opd(ctx.db, args.opd)).id)
     daftar = (await ctx.db.execute(kueri.order_by(Pengguna.peran, Pengguna.username))).scalars().unique().all()
     ctx.cetak("\n".join(tabel(
-        ("USERNAME", "PERAN", "AKTIF", "OPD", "ESA OFFICE", "SANDI LOKAL", "NAMA"),
+        ("USERNAME", "PERAN", "AKTIF", "OPD", "ADMIN OPD", "ESA OFFICE", "SANDI LOKAL", "NAMA"),
         [(u.username, u.peran, "ya" if u.is_active else "tidak", u.opd.kode if u.opd else "-",
-          u.identity_provider or "-", "ya" if u.punya_sandi_lokal else "tidak", u.nama_tampil) for u in daftar])))
+          "ya" if u.is_admin_opd else "-", u.identity_provider or "-", "ya" if u.punya_sandi_lokal else "tidak",
+          u.nama_tampil) for u in daftar])))
     ctx.cetak(f"\n{len(daftar)} pengguna.")
 
 
@@ -354,6 +418,8 @@ async def perintah_pengguna_buat(ctx: Konteks, args: argparse.Namespace) -> None
     opd = await _opd(ctx.db, args.opd) if args.opd else None
     if args.peran == k.OPERATOR and opd is None:
         raise GalatPerintah("Operator OPD wajib punya OPD: tambahkan --opd KODE.")
+    if args.admin_opd and args.peran != k.OPERATOR:
+        raise GalatPerintah("--admin-opd hanya untuk akun operator OPD.")
 
     password_hash = None
     if not args.tanpa_sandi:
@@ -364,14 +430,15 @@ async def perintah_pengguna_buat(ctx: Konteks, args: argparse.Namespace) -> None
     ctx.db.add(Pengguna(
         username=username, peran=args.peran, opd_id=opd.id if opd else None, nama=args.nama[:200],
         email=args.email[:254], nip=args.nip[:25], telepon=args.telepon[:25], password_hash=password_hash,
-        is_staff=istimewa, is_superuser=istimewa))
-    catat(ctx.db, None, "buat pengguna (CLI)", username, f"peran={args.peran}")
+        is_staff=istimewa, is_superuser=istimewa, is_admin_opd=args.admin_opd))
+    catat(ctx.db, None, "buat pengguna (CLI)", username,
+          f"peran={args.peran}" + (", admin_opd" if args.admin_opd else ""))
     try:
         await ctx.db.commit()
     except IntegrityError:                       # balapan dengan pembuat lain
         await ctx.db.rollback()
         raise GalatPerintah(f"Username '{username}' sudah dipakai.") from None
-    ctx.cetak(f"Pengguna '{username}' ({args.peran}) dibuat"
+    ctx.cetak(f"Pengguna '{username}' ({args.peran}{', Admin OPD' if args.admin_opd else ''}) dibuat"
               + ("" if password_hash else " tanpa kata sandi lokal (hanya lewat Esa Office)") + ".")
 
 
@@ -412,6 +479,11 @@ async def perintah_pengguna_ubah(ctx: Konteks, args: argparse.Namespace) -> None
             lebar = {"nama": 200, "email": 254, "nip": 25, "telepon": 25}[kolom]
             setattr(pengguna, kolom, nilai[:lebar])
             perubahan.append(kolom)
+    if args.admin_opd or args.bukan_admin_opd:
+        if pengguna.peran != k.OPERATOR:
+            raise GalatPerintah("Admin OPD hanya untuk akun operator OPD (admin dan verifikator tidak dibatasi).")
+        pengguna.is_admin_opd = bool(args.admin_opd)
+        perubahan.append("admin_opd=ya" if args.admin_opd else "admin_opd=tidak")
     if args.nonaktif:
         if pengguna.peran == k.ADMIN and pengguna.is_active and not await _admin_aktif_lain(ctx.db, pengguna):
             raise GalatPerintah("Tidak boleh menonaktifkan administrator aktif terakhir.")
@@ -480,7 +552,7 @@ async def perintah_import_data(ctx: Konteks, args: argparse.Namespace) -> None:
         select(Indikator).where(Indikator.periode_id == periode.id, Indikator.aspek == k.SID,
                                 Indikator.aktif.is_(True)).order_by(Indikator.nomor, Indikator.sub))).scalars())
     if not indikator_sid:
-        raise GalatPerintah(f"Periode {periode.tahun} belum punya katalog indikator SID. "
+        raise GalatPerintah(f"Periode {periode.tahun} belum punya katalog indikator SIPD. "
                             f"Jalankan dulu: uv run python -m app.cli indikator-muat {periode.tahun}")
     if args.pengguna:
         pengguna = await _pengguna(ctx.db, args.pengguna)
@@ -533,7 +605,9 @@ async def perintah_migrasi_django(ctx: Konteks, args: argparse.Namespace) -> Non
               "kunci berkas disalin apa adanya.\n"
               "  2. Pengguna lama masuk dengan kata sandi lama; hash PBKDF2 mereka diganti Argon2 pada "
               "login pertama.\n"
-              "  3. Periksa hasilnya: pengguna-daftar, opd-daftar, periode-daftar.")
+              "  3. Muat indikator SPD baru dan teks indikator juknis IIPD: indikator-muat. Indikator SPD "
+              "lama (tingkat daerah) sudah diarsipkan nonaktif.\n"
+              "  4. Periksa hasilnya: pengguna-daftar, opd-daftar, periode-daftar.")
 
 
 # ------------------------------------------------------------------ pengurai argumen
@@ -562,6 +636,11 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
     def tanpa_arg(p: argparse.ArgumentParser) -> None:
         return None
 
+    def opd_tambah(p: argparse.ArgumentParser) -> None:
+        p.add_argument("kode", help="kode unik tanpa spasi, mis. PKM-BATUTUA (disimpan huruf besar)")
+        p.add_argument("nama", help="nama lengkap Perangkat Daerah/Unit Pelaksana")
+        p.add_argument("--singkatan", help="nama pendek untuk tabel dan ekspor (bawaan: kode)")
+
     def opd_esa(p: argparse.ArgumentParser) -> None:
         p.add_argument("kode", help="kode OPD (huruf besar-kecil bebas)")
         p.add_argument("esa_id", nargs="?", help="ID perangkat daerah di Esa Office (klaim perangkat_daerah.id)")
@@ -569,12 +648,20 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
 
     def periode_buat(p: argparse.ArgumentParser) -> None:
         p.add_argument("--tahun", type=_positif, required=True)
-        p.add_argument("--pembagi", type=_positif, help="jumlah inovasi pembagi rata-rata kematangan (bawaan: 14)")
-        p.add_argument("--min-urusan", type=_positif, help="minimal urusan wajib pelayanan dasar (bawaan: 6)")
         p.add_argument("--buka", type=_tanggal, help="awal jendela pelaporan (TTTT-BB-HH)")
         p.add_argument("--tutup", type=_tanggal, help="akhir jendela pelaporan (TTTT-BB-HH)")
         p.add_argument("--catatan", default="")
         p.add_argument("--aktif", action="store_true", help="langsung jadikan periode aktif")
+        p.add_argument("--pembagi", type=_positif,
+                       help="pembagi minimal rata-rata skor SID pada IID (bawaan menurut tahun: 2026 -> 12, 2027 -> 14)")
+        p.add_argument("--min-urusan", type=_positif,
+                       help="minimal urusan wajib pelayanan dasar agar Jumlah Inovasi IID dinilai "
+                            "(bawaan menurut tahun: 2026 -> 5, 2027 -> 6)")
+
+    def periode_iid(p: argparse.ArgumentParser) -> None:
+        p.add_argument("tahun", type=_positif, nargs="?", help="bawaan: periode aktif")
+        p.add_argument("--pembagi", type=_positif, help="pembagi minimal rata-rata skor SID pada IID")
+        p.add_argument("--min-urusan", type=_positif, help="minimal urusan wajib pelayanan dasar")
 
     def tahun_wajib(p: argparse.ArgumentParser) -> None:
         p.add_argument("tahun", type=_positif)
@@ -584,7 +671,11 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
 
     def panduan(p: argparse.ArgumentParser) -> None:
         p.add_argument("tahun", type=_positif)
-        p.add_argument("kode", help="kode indikator, mis. 16 atau 3a")
+        p.add_argument("kode", help="nomor indikator, mis. 1 atau 18")
+        p.add_argument("--aspek", choices=list(ASPEK_PANDUAN),
+                       help="spd = Satuan Pemerintah Daerah (IID, 15 indikator), spd-pd = Satuan Perangkat Daerah "
+                            "(IIPD, 6 indikator), sipd = SIPD (20 indikator); wajib bila nomornya ada di lebih dari "
+                            "satu aspek (nomor 1-6 ada pada ketiganya)")
         p.add_argument("--teks", help="isi panduan (dokumen dukung yang diminta juknis)")
         p.add_argument("--berkas", help="berkas teks UTF-8 berisi panduan")
 
@@ -609,6 +700,8 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
         p.add_argument("--email", default="")
         p.add_argument("--nip", default="")
         p.add_argument("--telepon", default="")
+        p.add_argument("--admin-opd", action="store_true",
+                       help="jadikan Admin OPD (hanya operator): boleh mengisi Satuan Perangkat Daerah OPD-nya")
         kata_sandi(p, boleh_tanpa=True)
 
     def pengguna_sandi(p: argparse.ArgumentParser) -> None:
@@ -626,6 +719,10 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
         grup = p.add_mutually_exclusive_group()
         grup.add_argument("--aktif", action="store_true", help="aktifkan akun")
         grup.add_argument("--nonaktif", action="store_true", help="nonaktifkan akun")
+        grup_admin = p.add_mutually_exclusive_group()
+        grup_admin.add_argument("--admin-opd", action="store_true",
+                                help="jadikan Admin OPD: boleh mengisi Satuan Perangkat Daerah OPD-nya (operator)")
+        grup_admin.add_argument("--bukan-admin-opd", action="store_true", help="cabut status Admin OPD")
 
     def username_saja(p: argparse.ArgumentParser) -> None:
         p.add_argument("username")
@@ -656,12 +753,17 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
         (Perintah("seed", perintah_seed, "isi data awal: OPD, operator, periode aktif, indikator, administrator"),
          seed_arg),
         (Perintah("opd-daftar", perintah_opd_daftar, "daftar OPD beserta ID Esa Office dan jumlah akun"), tanpa_arg),
+        (Perintah("opd-tambah", perintah_opd_tambah,
+                  "daftarkan Perangkat Daerah/Unit Pelaksana baru (UPTD, Puskesmas, SD, SMP, ...)"), opd_tambah),
         (Perintah("opd-esa-id", perintah_opd_esa_id, "atur/kosongkan ID Esa Office sebuah OPD"), opd_esa),
         (Perintah("periode-daftar", perintah_periode_daftar, "daftar periode penilaian"), tanpa_arg),
         (Perintah("periode-buat", perintah_periode_buat, "buat periode baru beserta katalog indikatornya"),
          periode_buat),
         (Perintah("periode-aktifkan", perintah_periode_aktifkan, "jadikan satu periode sebagai periode aktif"),
          tahun_wajib),
+        (Perintah("periode-iid", perintah_periode_iid,
+                  "lihat atau ubah parameter IID sebuah periode (pembagi, urusan wajib)"),
+         periode_iid),
         (Perintah("indikator-muat", perintah_indikator_muat, "muat ulang katalog indikator dari app/iga.py"),
          tahun_opsional),
         (Perintah("indikator-panduan", perintah_indikator_panduan, "isi teks panduan bukti dukung sebuah indikator"),
@@ -671,7 +773,8 @@ def _daftar_perintah() -> list[tuple[Perintah, Callable[[argparse.ArgumentParser
          pengguna_buat),
         (Perintah("pengguna-sandi", perintah_pengguna_sandi, "ganti kata sandi lokal seorang pengguna"),
          pengguna_sandi),
-        (Perintah("pengguna-ubah", perintah_pengguna_ubah, "ubah peran, OPD, data diri, atau status aktif pengguna"),
+        (Perintah("pengguna-ubah", perintah_pengguna_ubah,
+                  "ubah peran, OPD, data diri, status aktif, atau status Admin OPD pengguna"),
          pengguna_ubah),
         (Perintah("pengguna-lepas-tautan", perintah_pengguna_lepas_tautan,
                   "lepas tautan akun dari identitas Esa Office-nya"), username_saja),

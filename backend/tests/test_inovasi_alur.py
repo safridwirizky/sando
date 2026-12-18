@@ -8,11 +8,12 @@ from typing import Any
 
 import pytest
 
+from app import iga
 from app import konstanta as k
 from app.config import MAKS_UKURAN_BERKAS, Settings
 from tests.fabrik import (
     INOVASI_LAYAK, URL_BUKTI, Api, Dunia, Pihak, berkas_tersimpan, bukti_sid, buat_inovasi, hitung,
-    isi_pilihan_sid, unggah_semua_sid, unggah_sid, verifikasi_semua_sid)
+    inovasi_lengkap, isi_pilihan_sid, unggah_semua_sid, unggah_sid, verifikasi_semua_sid)
 
 NAMA_SIPADU = "SIPADU — Pendaftaran Pasien Daring"
 DASAR: dict[str, Any] = {**INOVASI_LAYAK, "nama": "SIPADU", "urusan": "Kesehatan"}
@@ -47,7 +48,8 @@ async def test_inovasi_baru_terbentuk_dengan_20_baris_sid(pihak: Pihak) -> None:
     assert inv["status"] == "draft" and inv["opd"]["kode"] == "DINKES"
     assert len(inv["bukti"]) == 20
     assert inv["skor_klaim"] == 0
-    assert len(inv["wajib_belum_terisi"]) == 5                  # indikator 16, 17, 32, 33, dan 35
+    assert len(inv["wajib_belum_terisi"]) == 5                  # indikator 1, 2, 17, 18, dan 20
+    assert {b["nomor"] for b in inv["bukti"] if b["wajib"]} == {1, 2, 17, 18, 20}
     assert inv["bisa_diubah"] is True
     assert any("300" in m for m in inv["masalah_kelayakan"]), inv["masalah_kelayakan"]   # rancang bangun
     assert inv["layak"] is False
@@ -84,12 +86,18 @@ async def test_verifikator_memindahkan_inovasi_antar_opd(dunia: Dunia, pihak: Pi
     ({"mulai_penerapan": "2021-05-01", "pengembangan_terbaru": "2027-02-01"}, "2025 sampai 2026"),
     ({"mulai_penerapan": None}, "belum diisi"),
 ])
-async def test_syarat_umur_inovasi_dilanggar(pihak: Pihak, sipadu: int, isian: dict[str, Any],
-                                             potongan_pesan: str) -> None:
+async def test_syarat_umur_inovasi_hanya_berlaku_untuk_iid(pihak: Pihak, sipadu: int, isian: dict[str, Any],
+                                                          potongan_pesan: str) -> None:
+    """Juknis IIPD tidak mengenal syarat umur inovasi: pelanggarannya tidak masuk ``masalah_kelayakan`` dan tidak
+    mengubah ``layak`` (syarat IIPD). Ia hanya tercatat di ``masalah_umur`` dan menggugurkan ``layak_iid``."""
+    dasar = await detail(pihak.op, sipadu)
     r = await pihak.op.put(f"/api/inovasi/{sipadu}", {**DASAR, **isian})
     assert r.status_code == 200, r.text[:200]
-    assert any(potongan_pesan in m for m in r.json()["masalah_kelayakan"]), r.json()["masalah_kelayakan"]
-    assert r.json()["layak"] is False
+    data = r.json()
+    assert any(potongan_pesan in m for m in data["masalah_umur"]), data["masalah_umur"]
+    assert data["masalah_kelayakan"] == []                                  # 300 kata terpenuhi: tak ada masalah IIPD
+    assert data["layak"] == dasar["layak"] and data["layak"] == (not data["wajib_belum_terisi"])
+    assert data["layak_iid"] is False
 
 
 @pytest.mark.parametrize("isian", [
@@ -101,7 +109,25 @@ async def test_syarat_umur_inovasi_dilanggar(pihak: Pihak, sipadu: int, isian: d
 async def test_syarat_umur_inovasi_terpenuhi(pihak: Pihak, sipadu: int, isian: dict[str, Any]) -> None:
     r = await pihak.op.put(f"/api/inovasi/{sipadu}", {**DASAR, **isian})
     assert r.status_code == 200, r.text[:200]
-    assert r.json()["masalah_kelayakan"] == []
+    data = r.json()
+    assert data["masalah_kelayakan"] == [] and data["masalah_umur"] == []
+    assert data["layak_iid"] == data["layak"]                                   # tak ada syarat tambahan IID yang gugur
+
+
+async def test_inovasi_lama_tetap_layak_iipd_tetapi_tak_layak_iid(dunia: Dunia, pihak: Pihak) -> None:
+    """Inovasi yang diterapkan sejak 2021 (tanpa pengembangan terbaru) tetap dinilai pada IIPD, tetapi tak masuk
+    IID 2027: syarat umur hanya milik juknis IID."""
+    inovasi_id = await inovasi_lengkap(pihak, dunia, "Inovasi Lama")
+    r = await pihak.vr.put(f"/api/inovasi/{inovasi_id}", {**DASAR, "nama": "Inovasi Lama",
+                                                         "mulai_penerapan": "2021-05-01"})
+    assert r.status_code == 200, r.text[:200]
+    for api in (pihak.op, pihak.vr):                                   # sama bagi operator maupun verifikator
+        data = await detail(api, inovasi_id)
+        assert data["layak"] is True and data["layak_iid"] is False
+        assert data["masalah_kelayakan"] == [] and any("sebelum 2025" in m for m in data["masalah_umur"])
+        ringkas = next(i for i in (await api.get("/api/inovasi")).json() if i["id"] == inovasi_id)
+        assert ringkas["layak"] is True and ringkas["layak_iid"] is False
+        assert ringkas["skor_terverifikasi"] == 111                    # nilainya tetap dihitung
 
 
 async def test_rancang_bangun_minimal_300_kata(pihak: Pihak, sipadu: int) -> None:
@@ -173,11 +199,11 @@ async def test_seluruh_berkas_membuka_skor_sempurna(cfg: Settings, dunia: Dunia,
     assert d["skor_terverifikasi"] == 0                 # belum ada yang diperiksa verifikator
     assert d["klasifikasi_kematangan"] == "hijau"
     assert len(berkas_tersimpan(cfg)) == 20
-    video = next(b for b in d["bukti"] if b["nomor"] == 35)
+    video = next(b for b in d["bukti"] if b["nomor"] == 20)         # Video inovasi daerah
     assert video["bobot"] == 4.0 and video["skor_maks"] == 12.0
 
 
-async def test_indikator_33_memakai_basis_ukur_alternatif(dunia: Dunia, pihak: Pihak, sipadu: int) -> None:
+async def test_indikator_kemanfaatan_memakai_basis_ukur_alternatif(dunia: Dunia, pihak: Pihak, sipadu: int) -> None:
     ind = dunia.indikator_sid(k.NOMOR_KEMANFAATAN)
     path = jalur_nilai(sipadu, ind.id)
     assert (await pihak.op.put(path, {"pilihan": 1})).status_code == 400                   # basis wajib dipilih
@@ -228,15 +254,16 @@ async def test_banyak_berkas_pada_satu_indikator(cfg: Settings, dunia: Dunia, pi
 
 
 @pytest.mark.parametrize("nomor, nama, tipe, status", [
-    (16, "bukan-pdf.jpg", "image/jpeg", 415),            # indikator biasa: hanya PDF
-    (16, "dokumen.pdf", "application/pdf", 200),
-    (25, "foto-sosialisasi.jpg", "image/jpeg", 200),     # 25 dan 30: PDF atau gambar
-    (25, "dokumen.pdf", "application/pdf", 200),
-    (25, "video.mp4", "video/mp4", 415),
-    (30, "layanan.png", "image/png", 200),
-    (35, "bukan-video.pdf", "application/pdf", 415),     # 35: hanya video
-    (35, "dokumentasi.mov", "video/quicktime", 200),
-    (35, "klip.mp4", "video/mp4", 200),
+    (1, "bukan-pdf.jpg", "image/jpeg", 415),             # indikator biasa: hanya PDF
+    (1, "dokumen.pdf", "application/pdf", 200),
+    (10, "foto-sosialisasi.jpg", "image/jpeg", 200),     # 4, 10-12, 14, 15 dan 18: PDF atau gambar
+    (10, "dokumen.pdf", "application/pdf", 200),
+    (10, "video.mp4", "video/mp4", 415),
+    (15, "layanan.png", "image/png", 200),
+    (18, "grafik.jpeg", "image/jpeg", 200),
+    (20, "bukan-video.pdf", "application/pdf", 415),     # 20 (video inovasi daerah): hanya video
+    (20, "dokumentasi.mov", "video/quicktime", 200),
+    (20, "klip.mp4", "video/mp4", 200),
 ])
 async def test_ekstensi_berkas_dibatasi_per_indikator(
         cfg: Settings, dunia: Dunia, pihak: Pihak, sipadu: int, nomor: int, nama: str, tipe: str,
@@ -245,6 +272,26 @@ async def test_ekstensi_berkas_dibatasi_per_indikator(
     r = await pihak.op.unggah(f"{jalur_nilai(sipadu, ind.id)}/berkas", nama, b"isi", tipe)
     assert r.status_code == status, r.text[:200]
     assert len(berkas_tersimpan(cfg)) == (1 if status == 200 else 0)
+
+
+async def test_ekstensi_tiap_indikator_mengikuti_katalog(
+        cfg: Settings, dunia: Dunia, pihak: Pihak, sipadu: int) -> None:
+    """Untuk ke-20 indikator: ekstensi di luar daftar ``iga.ekstensi_sid_diizinkan`` ditolak (415), dan satu
+    ekstensi di dalamnya diterima -- PDF untuk indikator biasa, gambar untuk 4, 10-12, 14, 15 dan 18, video
+    untuk 20."""
+    for ind in dunia.sid:
+        diizinkan = iga.ekstensi_sid_diizinkan(ind.nomor)
+        asing = "exe" if "exe" not in diizinkan else "bin"
+        r = await pihak.op.unggah(f"{jalur_nilai(sipadu, ind.id)}/berkas", f"x.{asing}", b"isi",
+                                  "application/octet-stream")
+        assert r.status_code == 415, (ind.nomor, r.status_code)
+        r = await pihak.op.unggah(f"{jalur_nilai(sipadu, ind.id)}/berkas", f"x.{diizinkan[0]}", b"isi",
+                                  "application/octet-stream")
+        assert r.status_code == 200, (ind.nomor, r.status_code, r.text[:200])
+    assert len(berkas_tersimpan(cfg)) == 20
+    sebagai = {i.nomor: iga.ekstensi_sid_diizinkan(i.nomor) for i in dunia.sid}
+    assert [n for n, e in sebagai.items() if e is iga.EKSTENSI_SID_VIDEO] == [20]
+    assert [n for n, e in sebagai.items() if e is iga.EKSTENSI_SID_GAMBAR] == [4, 10, 11, 12, 14, 15, 18]
 
 
 async def test_batas_ukuran_berkas_sid(cfg: Settings, dunia: Dunia, pihak: Pihak, sipadu: int) -> None:

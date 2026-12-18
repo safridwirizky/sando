@@ -1,33 +1,43 @@
-import React from 'react';
-import { RingkasanStatistik, UserProfile } from '../types';
+import React, { useState } from 'react';
+import { OPD, RingkasanStatistik, UserProfile } from '../types';
+import { DAFTAR_KATEGORI_IIPD, metaKategori } from '../api';
 import {
-  Trophy,
-  AlertTriangle,
-  CheckCircle2,
   Building2,
+  CheckCircle2,
   Download,
-  PlusCircle,
   FileCheck,
+  Info,
+  PlusCircle,
   Zap,
-  Check,
-  XCircle,
 } from 'lucide-react';
+import { SudutPandang } from './dashboardBersama';
+import { DashboardIID } from './DashboardIID';
+import { DashboardIIPD } from './DashboardIIPD';
 
 interface DashboardViewProps {
   stats: RingkasanStatistik | null;
   user: UserProfile | null;
+  opdList: OPD[];
+  // Perangkat Daerah yang dipilih admin/verifikator; null = Kabupaten (IID). Operator selalu PD-nya sendiri.
+  opdId: number | null;
+  onPilihOpd: (id: number | null) => void;
   onOpenNewInovasi: () => void;
-  onNavigateTab: (tab: 'inovasi' | 'spd' | 'rekap') => void;
+  onNavigateTab: (tab: 'inovasi' | 'spd' | 'spd_pd' | 'rekap') => void;
   onExportCsv: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   stats,
   user,
+  opdList,
+  opdId,
+  onPilihOpd,
   onOpenNewInovasi,
   onNavigateTab,
   onExportCsv,
 }) => {
+  const [sudut, setSudut] = useState<SudutPandang>('terverifikasi');
+
   if (!stats) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -36,18 +46,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }
 
-  const p = stats.proyeksi_terverifikasi;
-  const pKlaim = stats.proyeksi_klaim;
-  const isDaerah = p.mode === 'daerah';
-  const totalYandas = p.yandas_terisi.length + p.yandas_kosong.length;
-  const minYandas = (p.yandas_terpenuhi ?? 0) + (p.yandas_kurang ?? 0);
-
-  const isSangatInovatif = p.indeks >= 65.01;
-  const isInovatif = p.indeks >= 40.01 && p.indeks < 65.01;
+  const bisaVerifikasi = !!user?.bisa_verifikasi;
+  const modeIid = stats.mode === 'iid';
+  // Operator hanya boleh membuka Satuan Perangkat Daerah bila akunnya Admin OPD.
+  const bisaBukaSpd = bisaVerifikasi || !!user?.is_admin_opd;
+  const metaVerif = stats.iipd_terverifikasi ? metaKategori(stats.iipd_terverifikasi.kategori) : null;
 
   return (
     <div className="space-y-6">
-      
+
       {/* Top Welcome Banner & Actions */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-6 text-white shadow-xl border border-slate-800 relative overflow-hidden">
         <div className="absolute top-0 right-0 -mt-10 -mr-10 w-64 h-64 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none"></div>
@@ -55,13 +62,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div>
             <div className="flex items-center space-x-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">
               <Zap className="w-4 h-4" />
-              <span>Monitoring IGA Kemendagri &bull; Tahun {stats.tahun}</span>
+              <span>
+                {modeIid ? 'Monitoring IID Kemendagri' : 'Monitoring IIPD'} &bull; Tahun {stats.tahun}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              Proyeksi Indeks Inovasi Daerah Rote Ndao
+              {modeIid
+                ? 'Indeks Inovasi Daerah Kabupaten Rote Ndao'
+                : stats.opd
+                ? stats.opd.nama
+                : 'Indeks Inovasi Perangkat Daerah Rote Ndao'}
             </h1>
             <p className="text-slate-300 text-sm mt-1 max-w-2xl">
-              Sistem perhitungan otomatis Indeks Inovasi Daerah berbasis Peraturan Kepala BSKDN Kemendagri.
+              {modeIid ? (
+                <>
+                  Perhitungan otomatis menurut juknis IID Kemendagri: IID = (Skor SPD + rata-rata skor SID + Skor
+                  Jumlah Inovasi) &divide; 250 &times; 100.
+                </>
+              ) : (
+                <>
+                  Perhitungan otomatis menurut Juknis Indeks Inovasi Perangkat Daerah (IIPD): IIPD = 25,2% &times;
+                  Skor SPD + 74,8% &times; Skor SIPD, skala 0&ndash;100.
+                </>
+              )}
             </p>
           </div>
 
@@ -75,7 +98,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>Buat Inovasi Baru</span>
             </button>
 
-            {user?.bisa_verifikasi && (
+            {bisaVerifikasi && (
               <button
                 onClick={onExportCsv}
                 className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-sm font-semibold transition"
@@ -88,187 +111,67 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Main Meter Score Card */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white rounded-2xl p-6 shadow-sm border border-slate-200 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
-                <Trophy className="w-5 h-5 text-amber-500" />
-                <span>{isDaerah ? 'Indeks Inovasi Daerah Terverifikasi' : 'Indeks Inovasi Perangkat Daerah'}</span>
-              </h2>
-              <span className="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-md font-semibold">
-                Skor Maks: {p.skor_total_maks}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center my-2">
-              
-              {/* Big Score Meter */}
-              <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 text-center relative">
-                <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1">
-                  Proyeksi Nilai Akhir
-                </div>
-                <div className="text-5xl font-black text-slate-900 tracking-tight">
-                  {p.indeks.toFixed(2)}
-                </div>
-                <div className="text-xs text-slate-400 mt-1">Skor Total: {p.skor_total} / {p.skor_total_maks}</div>
-
-                <div className="mt-3 inline-block">
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-bold tracking-wide ${
-                      isSangatInovatif
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        : isInovatif
-                        ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                        : 'bg-amber-100 text-amber-800 border border-amber-300'
-                    }`}
-                  >
-                    Kategori: {p.kategori}
-                  </span>
-                </div>
-              </div>
-
-              {/* Comparison & Claim Score */}
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="text-xs font-medium text-slate-500">Skor Klaim Mandiri OPD</div>
-                  <div className="flex items-baseline space-x-2 mt-0.5">
-                    <span className="text-2xl font-extrabold text-slate-700">{pKlaim.indeks.toFixed(2)}</span>
-                    <span className="text-xs text-slate-500">({pKlaim.kategori})</span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Sebelum verifikasi dan eliminasi inovasi yang belum layak.
-                  </p>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-100">
-                  <div className="text-xs font-semibold text-emerald-900">Persyaratan Minimal Pembagi</div>
-                  <div className="text-xs text-emerald-700 mt-0.5">
-                    Minimal {stats.proyeksi_terverifikasi.pembagi} inovasi agar skor rata-rata kematangan tidak terbagi oleh slot kosong.
-                  </div>
-                </div>
-              </div>
-
-            </div>
-          </div>
-
-          {/* Detailed Score Breakdown Row */}
-          <div className={`grid ${isDaerah ? 'grid-cols-3' : 'grid-cols-2'} gap-3 pt-4 border-t border-slate-100 text-center text-xs mt-4`}>
-            {isDaerah && (
-              <div className="p-2.5 rounded-lg bg-slate-50">
-                <span className="text-slate-500 font-medium block">SPD Daerah (15)</span>
-                <span className="text-base font-bold text-slate-900">{p.skor_spd} / {p.skor_spd_maks}</span>
-              </div>
-            )}
-            <div className="p-2.5 rounded-lg bg-slate-50">
-              <span className="text-slate-500 font-medium block">Rata Kematangan</span>
-              <span className="text-base font-bold text-slate-900">{p.rata_kematangan}</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-slate-50">
-              <span className="text-slate-500 font-medium block">Skor Jumlah Inovasi</span>
-              <span className="text-base font-bold text-slate-900">{p.skor_jumlah_inovasi} / {p.skor_jumlah_inovasi_maks}</span>
-            </div>
-          </div>
-
+      {/* Pemilih tampilan (admin/verifikator): IID Kabupaten atau IIPD satu Perangkat Daerah */}
+      {bisaVerifikasi && (
+        <div className="bg-white rounded-2xl px-5 py-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center gap-3">
+          <label htmlFor="pilih-opd-dashboard" className="text-xs font-bold text-slate-700 shrink-0">
+            Tampilkan indeks:
+          </label>
+          <select
+            id="pilih-opd-dashboard"
+            value={opdId ?? ''}
+            onChange={(e) => onPilihOpd(e.target.value ? Number(e.target.value) : null)}
+            className="flex-1 min-w-0 w-full text-xs p-2.5 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="">IID Kabupaten Rote Ndao (seluruh daerah)</option>
+            {opdList.map((o) => (
+              <option key={o.id} value={o.id}>
+                IIPD &mdash; {o.nama}
+              </option>
+            ))}
+          </select>
         </div>
+      )}
 
-        {/* Critical Criteria Warning Box */}
-        <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-sm border border-slate-800 flex flex-col justify-between">
-          {isDaerah ? (
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center space-x-2 mb-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400" />
-                <span>Syarat Mutlak Lampiran I IGA</span>
-              </h3>
+      {/* Indeks: IID Kabupaten (admin/verifikator) atau IIPD satu Perangkat Daerah */}
+      {modeIid ? (
+        <DashboardIID stats={stats} sudut={sudut} onUbahSudut={setSudut} onNavigateTab={onNavigateTab} />
+      ) : stats.iipd_terverifikasi && stats.iipd_klaim ? (
+        <>
+          <DashboardIIPD
+            stats={stats}
+            sudut={sudut}
+            onUbahSudut={setSudut}
+            bisaBukaSpd={bisaBukaSpd}
+            onNavigateTab={onNavigateTab}
+          />
 
-              {/* Urusan Yandas Status */}
-              <div className="mb-4 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300 font-medium">Urusan Wajib Pelayanan Dasar</span>
-                  <span className={`font-bold ${p.yandas_kurang === 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {p.yandas_terpenuhi} dari {totalYandas} Terpenuhi
-                  </span>
-                </div>
-
-                {(p.yandas_kurang ?? 0) > 0 ? (
-                  <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200">
-                    <p className="font-semibold text-amber-300 mb-1">
-                      &bull; Kurang {p.yandas_kurang} Urusan Pelayanan Dasar!
-                    </p>
-                    <p className="text-[11px] text-slate-300">
-                      Bila &lt; {minYandas} urusan wajib, seluruh <b>{p.skor_jumlah_inovasi_maks} poin</b> skor Jumlah Inovasi menjadi NOL.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-300 flex items-center space-x-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Sebaran {totalYandas} urusan wajib pelayanan dasar telah terpenuhi sempurna!</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Urusan Yandas Checklist */}
-              <div className="space-y-1.5 text-xs">
-                <span className="text-slate-400 font-semibold block text-[11px] uppercase tracking-wider">
-                  Checklist {totalYandas} Urusan Yandas:
+          {/* Kategori IIPD (juknis Bab XI) */}
+          <div className="bg-white rounded-2xl px-5 py-4 border border-slate-200 shadow-sm">
+            <div className="text-xs font-bold text-slate-700 mb-2">Kategori IIPD (juknis Bab XI)</div>
+            <div className="flex flex-wrap gap-2">
+              {DAFTAR_KATEGORI_IIPD.map((kat) => (
+                <span
+                  key={kat.label}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${kat.badge} ${
+                    metaVerif?.label === kat.label ? 'ring-2 ring-offset-1 ring-slate-400' : ''
+                  }`}
+                >
+                  {kat.label} &middot; {kat.rentang}
                 </span>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                  {p.yandas_terisi.map((u) => (
-                    <div key={u} className="flex items-center space-x-1.5 text-emerald-300">
-                      <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                      <span className="truncate">{u}</span>
-                    </div>
-                  ))}
-                  {p.yandas_kosong.map((u) => (
-                    <div key={u} className="flex items-center space-x-1.5 text-slate-500 line-through">
-                      <XCircle className="w-3.5 h-3.5 shrink-0 text-slate-600" />
-                      <span className="truncate">{u}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              ))}
             </div>
-          ) : (
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center space-x-2 mb-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400" />
-                <span>Rumus Indeks Perangkat Daerah</span>
-              </h3>
-              <div className="space-y-2 text-xs text-slate-300">
-                <p>
-                  Akun Perangkat Daerah tidak mengisi instrumen SPD dan tidak dibebani
-                  syarat sebaran urusan wajib pelayanan dasar -- keduanya hanya dihitung
-                  di level daerah oleh Admin/Verifikator.
-                </p>
-                <p className="text-amber-300">
-                  Hanya inovasi tahap <b>Penerapan</b> yang ikut dihitung ({p.jumlah_inovasi} inovasi) --
-                  inovasi yang masih Inisiatif atau Uji Coba belum masuk proyeksi ini.
-                </p>
-                <div className="p-2.5 bg-slate-800/60 border border-slate-700 rounded-xl text-[11px] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span>Pembagi minimal</span>
-                    <span className="font-bold text-white">{p.pembagi < 3 ? 3 : p.pembagi} inovasi</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Skor jumlah inovasi maks.</span>
-                    <span className="font-bold text-white">{p.skor_jumlah_inovasi_maks}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Skor total maks.</span>
-                    <span className="font-bold text-white">{p.skor_total_maks}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-slate-800 mt-4 flex items-center justify-between text-xs text-slate-400">
-            <span>Slot Pembagi Kosong:</span>
-            <span className="font-bold text-white">{p.kursi_kosong} Inovasi</span>
           </div>
+        </>
+      ) : (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-900 flex items-start space-x-3">
+          <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+          <span>
+            Akun ini belum dikaitkan dengan Perangkat Daerah, sehingga IIPD tidak dapat dihitung. Hubungi
+            administrator untuk mengaitkan akun Anda dengan Perangkat Daerah.
+          </span>
         </div>
-      </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -298,7 +201,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Zap className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs text-slate-500 font-semibold">Memenuhi Syarat</div>
+            <div
+              className="text-xs text-slate-500 font-semibold"
+              title={
+                modeIid
+                  ? 'Inovasi layak yang juga memenuhi syarat umur IID (mulai diterapkan dalam jendela dua tahun penilaian).'
+                  : 'Inovasi dengan rancang bangun minimal 300 kata dan indikator mandatori SIPD terisi.'
+              }
+            >
+              {modeIid ? 'Memenuhi Syarat IID' : 'Memenuhi Syarat'}
+            </div>
             <div className="text-2xl font-extrabold text-purple-600">{stats.layak}</div>
           </div>
         </div>
@@ -317,7 +229,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Breakdown Lists Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        
+
         {/* Tahapan Inovasi */}
         <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
           <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center justify-between">

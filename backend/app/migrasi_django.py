@@ -5,7 +5,13 @@
 
 Yang dipindahkan: OPD, pengguna (hash kata sandi PBKDF2 Django dibawa apa adanya -- pemiliknya tetap
 bisa masuk dengan kata sandi lama, lalu hash-nya otomatis diganti Argon2), periode, indikator, nilai
-SPD dan SID beserta berkas buktinya, inovasi, dan log aktivitas. ``id`` semua baris dipertahankan:
+SPD dan SID beserta berkas buktinya, inovasi, dan log aktivitas. Indikator ikut penomoran juknis IID/IIPD
+(sama dengan migrasi Alembic 0003 dan 0004): SID Pedoman IGA nomor 16-35 menjadi SIPD 1-20, sedangkan 15
+indikator SPD pemda tetap bernomor 1-15 dan aktif (nilainya ikut sebagai isian tingkat kabupaten, tanpa
+Perangkat Daerah). Indikator Satuan Perangkat Daerah (IIPD, aspek ``spd_pd``) belum ada di Django: muat
+sesudahnya dengan ``indikator-muat``. Parameter IID tiap periode (pembagi minimal dan minimal urusan wajib
+pelayanan dasar) diturunkan dari tahunnya (``iga.parameter_iid``). Akun operator dengan sandi lokal
+(bukan tautan Esa Office) ditandai Admin OPD (``is_admin_opd``). ``id`` semua baris dipertahankan:
 kunci berkas bukti memuat id inovasi, dan ``verifikasi_bukti_berkas`` menyimpan id berkas. Kunci berkas
 disalin apa adanya (tata letaknya sama dengan ``upload_to`` Django), jadi berkasnya sendiri tidak perlu
 dipindah -- cukup arahkan ``MEDIA_ROOT``/``R2_*`` ke penyimpanan yang sama.
@@ -219,6 +225,8 @@ def _hitung_pengguna(m: Mapping[str, Any], b: dict[str, Any], contoh: str, ctx: 
     if nama is None:
         return False
     b["nama"] = nama
+    # Akun operator berkata sandi lokal = akun resmi OPD -> Admin OPD; akun tertaut Esa Office diatur admin.
+    b["is_admin_opd"] = b["peran"] == k.OPERATOR and not b["external_subject"]
     hash_baru, kategori = klasifikasi_hash(m.get("password"))
     b["password_hash"] = hash_baru
     if kategori == "pbkdf2":
@@ -233,6 +241,25 @@ def _hitung_pengguna(m: Mapping[str, Any], b: dict[str, Any], contoh: str, ctx: 
     else:
         ctx.lap.peringatan(f"pengguna: hash kata sandi memakai algoritma tak didukung ({kategori[6:]}) -- "
                            "dipindahkan tanpa kata sandi lokal; atur ulang dengan `pengguna-sandi`", contoh)
+    return True
+
+
+def _hitung_periode(m: Mapping[str, Any], b: dict[str, Any], contoh: str, ctx: _Konteks) -> bool:
+    """Parameter IID periode menurut tahunnya (``iga.parameter_iid``). Kolom ``pembagi_minimal`` dan
+    ``min_urusan_yandas`` Django hanya informatif (bawaan 14 dan 6) dan tak pernah dipakai menghitung."""
+    b["pembagi_minimal"], b["min_urusan_yandas"] = iga.parameter_iid(b["tahun"])
+    return True
+
+
+def _hitung_indikator(m: Mapping[str, Any], b: dict[str, Any], contoh: str, ctx: _Konteks) -> bool:
+    """Penomoran juknis IID/IIPD: SID Pedoman IGA nomor 16-35 menjadi SIPD 1-20. Indikator SPD pemda tetap."""
+    if b["aspek"] != k.SID:
+        return True
+    if 16 <= b["nomor"] <= 35:
+        b["nomor"] -= iga.SELISIH_NOMOR_SID
+    else:
+        ctx.lap.peringatan("indikator: nomor SID di luar 16-35 (penomoran Pedoman IGA) -- nomornya dibiarkan",
+                           contoh)
     return True
 
 
@@ -282,6 +309,12 @@ def _sesudah_periode(baris: list[dict[str, Any]], lap: Laporan) -> None:
                   ", ".join(f"periode#{i}" for i in aktif))
 
 
+def _sesudah_indikator(baris: list[dict[str, Any]], lap: Laporan) -> None:
+    if baris and not any(b["aspek"] == k.SPD_PD for b in baris):
+        lap.info("indikator: indikator Satuan Perangkat Daerah (IIPD, aspek spd_pd, 6 indikator tiap periode) "
+                 "belum ada di Django -- muat sesudah migrasi dengan `indikator-muat` (satu kali per periode)")
+
+
 # ----------------------------------------------------------------------- tabel
 
 _PILIHAN_PERAN = _kode(k.PERAN)
@@ -299,6 +332,7 @@ SPESIFIKASI: tuple[Tabel, ...] = (
         _id(), _teks("username", 150, WAJIB),
         Kolom("password_hash", "str", lebar=255, boleh_null=True, hitung=True),
         Kolom("nama", "str", lebar=200, hitung=True),
+        Kolom("is_admin_opd", "bool", hitung=True),
         _teks("email", 254), _teks("peran", 20, k.OPERATOR, pilihan=_PILIHAN_PERAN),
         _kunci("opd_id", "opd", null=True, ketat=True), _teks("nip", 25), _teks("telepon", 25),
         _teks("identity_provider", 40), _teks("external_subject", 255),
@@ -308,21 +342,33 @@ SPESIFIKASI: tuple[Tabel, ...] = (
 
     Tabel("periode", "inovasi_periode", (
         _id(), Kolom("tahun", "int", antara=(1, 2**31 - 1)), _tanggal("window_buka"), _tanggal("window_tutup"),
-        _angka("pembagi_minimal", iga.PEMBAGI_MINIMAL), _angka("min_urusan_yandas", iga.MIN_URUSAN_YANDAS),
+        Kolom("pembagi_minimal", "int", antara=(1, 32767), hitung=True),
+        Kolom("min_urusan_yandas", "int", antara=(1, 32767), hitung=True),
         _bool("aktif", False), _panjang("catatan"),
-    ), sesudah=_sesudah_periode),
+    ), hitung=_hitung_periode, sesudah=_sesudah_periode),
 
     Tabel("indikator", "inovasi_indikator", (
-        _id(), _kunci("periode_id", "periode"), _teks("aspek", 3, WAJIB, pilihan=_PILIHAN_ASPEK),
+        _id(), _kunci("periode_id", "periode"), _teks("aspek", 8, WAJIB, pilihan=_PILIHAN_ASPEK),
         Kolom("nomor", "int", antara=(1, 32767)), _teks("sub", 2), _teks("variabel", 60, WAJIB),
         _teks("nama", 200, WAJIB), _desimal("bobot", 4, 2), _bool("wajib", False),
-        _teks("parameter_1", 250, WAJIB), _teks("parameter_2", 250, WAJIB), _teks("parameter_3", 250, WAJIB),
+        _teks("parameter_0", 250), _teks("parameter_1", 250, WAJIB), _teks("parameter_2", 250, WAJIB),
+        _teks("parameter_3", 250, WAJIB), _teks("parameter_4", 250),
         _panjang("panduan"), _bool("aktif", True),
-    ), unik=(("periode_id", "nomor", "sub"),)),
+    ), hitung=_hitung_indikator, sesudah=_sesudah_indikator, unik=(("periode_id", "aspek", "nomor", "sub"),)),
 
+    # Nilai SPD pemda (Pedoman IGA): satu isian tingkat daerah, jadi tanpa Perangkat Daerah (``opd_id`` kosong).
+    # Kolom ``opd_id`` dan kolom verifikasi tidak ada di Django, sehingga terisi NULL/nilai bawaannya
+    # ("menunggu"): SPD pemda tak melalui keputusan verifikasi. Unik (periode, indikator): NULL pada ``opd_id``
+    # membuat kunci (periode, OPD, indikator) tak mengikatnya, tetapi indeks unik parsial
+    # ``uq_nilai_spd_kabupaten`` di tabel baru menjaganya, dan Django sendiri sudah menjamin keunikannya.
     Tabel("nilai_spd", "inovasi_nilaispd", (
-        _id(), _kunci("periode_id", "periode"), _kunci("indikator_id", "indikator"),
+        _id(), _kunci("periode_id", "periode"), _kunci("opd_id", "opd", null=True),
+        _kunci("indikator_id", "indikator"),
         _angka("pilihan", 0, (0, 3)), _panjang("keterangan"), _teks("tautan", 500),
+        _teks("verifikasi", 15, k.MENUNGGU, pilihan=_PILIHAN_VERIFIKASI), _panjang("catatan_verifikator"),
+        _kunci("diverifikasi_oleh_id", "pengguna", null=True),
+        Kolom("verifikasi_bukti_berkas", "daftar_int", bawaan=[], lunak=True),
+        _teks("verifikasi_bukti_tautan", 500), _angka("verifikasi_bukti_pilihan"),
         _kunci("diperbarui_oleh_id", "pengguna", null=True), _waktu("diperbarui_pada"),
     ), unik=(("periode_id", "indikator_id"),)),
 

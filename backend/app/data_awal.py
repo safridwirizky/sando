@@ -1,4 +1,4 @@
-"""Data awal yang murni (tanpa basis data): daftar OPD Rote Ndao dan baris katalog indikator IGA.
+"""Data awal yang murni (tanpa basis data): daftar OPD Rote Ndao dan baris katalog indikator IID dan IIPD.
 
 Dipisah dari ``seed.py`` supaya bentuk dan isinya bisa diuji tanpa SQLAlchemy/PostgreSQL.
 """
@@ -62,19 +62,37 @@ DAFTAR_OPD: list[tuple[str, str]] = [
     ("RSUD", "Rumah Sakit Umum Daerah"),
 ]
 
-# Kolom indikator yang disegarkan dari katalog ``iga`` saat dimuat ulang. ``panduan`` sengaja
-# tidak termasuk: isinya diubah operator sistem, bukan bagian dari katalog.
-KOLOM_KATALOG = ("aspek", "variabel", "nama", "bobot", "wajib", "aktif",
-                 "parameter_1", "parameter_2", "parameter_3")
+# Kolom indikator yang SELALU disegarkan dari katalog ``iga`` saat dimuat ulang. Kunci konflik
+# (periode, aspek, nomor, sub) tidak ikut, dan ``panduan`` juga tidak: isinya boleh diubah operator
+# sistem (``indikator-panduan``), jadi katalog hanya mengisinya bila masih kosong (lihat
+# ``seed.muat_indikator``).
+KOLOM_KATALOG = ("variabel", "nama", "bobot", "wajib", "aktif",
+                 "parameter_0", "parameter_1", "parameter_2", "parameter_3", "parameter_4")
 
 
 def baris_katalog(periode_id: int) -> list[dict[str, Any]]:
-    """Seluruh baris katalog indikator (SPD lalu SID) untuk satu periode, siap di-INSERT."""
+    """Seluruh baris katalog indikator untuk satu periode, siap di-INSERT: SPD pemda (aspek ``spd``, IID
+    kabupaten), SPD perangkat daerah (``spd_pd``, IIPD), lalu SIPD/SID (``sid``).
+
+    SPD perangkat daerah punya lima uraian skor (0-4: ``parameter_0..4``); SPD pemda dan SIPD tiga parameter
+    (1-3: ``parameter_1..3``)."""
     baris: list[dict[str, Any]] = []
-    for aspek, daftar in ((k.SPD, iga.SPD), (k.SID, iga.SID)):
-        for nomor, sub, variabel, nama, bobot, wajib, parameter in daftar:
-            baris.append(dict(
-                periode_id=periode_id, aspek=aspek, nomor=nomor, sub=sub, variabel=variabel, nama=nama,
-                bobot=Decimal(bobot), wajib=wajib, aktif=True, panduan="",
-                parameter_1=parameter[0], parameter_2=parameter[1], parameter_3=parameter[2]))
+    for nomor, sub, variabel, nama, bobot, wajib, parameter in iga.SPD:
+        baris.append(dict(
+            periode_id=periode_id, aspek=k.SPD, nomor=nomor, sub=sub, variabel=variabel, nama=nama,
+            bobot=Decimal(bobot), wajib=wajib, aktif=True, panduan="",
+            parameter_0="", parameter_1=parameter[0], parameter_2=parameter[1], parameter_3=parameter[2],
+            parameter_4=""))
+    for nomor, sub, variabel, nama, bobot, wajib, uraian, panduan in iga.SPD_PD:
+        baris.append(dict(
+            periode_id=periode_id, aspek=k.SPD_PD, nomor=nomor, sub=sub, variabel=variabel, nama=nama,
+            bobot=Decimal(bobot), wajib=wajib, aktif=True, panduan=panduan,
+            parameter_0=uraian[0], parameter_1=uraian[1], parameter_2=uraian[2], parameter_3=uraian[3],
+            parameter_4=uraian[4]))
+    for nomor, sub, variabel, nama, bobot, wajib, parameter, panduan in iga.SID:
+        baris.append(dict(
+            periode_id=periode_id, aspek=k.SID, nomor=nomor, sub=sub, variabel=variabel, nama=nama,
+            bobot=Decimal(bobot), wajib=wajib, aktif=True, panduan=panduan,
+            parameter_0="", parameter_1=parameter[0], parameter_2=parameter[1], parameter_3=parameter[2],
+            parameter_4=""))
     return baris

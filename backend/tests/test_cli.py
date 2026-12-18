@@ -23,8 +23,8 @@ from app.config import WITA, ConfigError, Settings
 from tests.idp_palsu import IdP
 
 NAMA_PERINTAH = [
-    "seed", "opd-daftar", "opd-esa-id", "periode-daftar", "periode-buat", "periode-aktifkan", "indikator-muat",
-    "indikator-panduan", "pengguna-daftar", "pengguna-buat", "pengguna-sandi", "pengguna-ubah",
+    "seed", "opd-daftar", "opd-tambah", "opd-esa-id", "periode-daftar", "periode-buat", "periode-aktifkan",
+    "periode-iid", "indikator-muat", "indikator-panduan", "pengguna-daftar", "pengguna-buat", "pengguna-sandi", "pengguna-ubah",
     "pengguna-lepas-tautan", "esa-office-cek", "import-data", "migrasi-django",
 ]
 
@@ -118,18 +118,41 @@ def test_tahun_ini_menurut_wita():
 
 def test_periode_buat():
     a = parse("periode-buat", "--tahun", "2027", "--buka", "2027-01-15", "--tutup", "2027-03-31", "--aktif",
-              "--pembagi", "16", "--min-urusan", "6", "--catatan", "uji")
-    assert (a.tahun, a.buka, a.tutup, a.aktif, a.pembagi, a.min_urusan, a.catatan) == (
-        2027, date(2027, 1, 15), date(2027, 3, 31), True, 16, 6, "uji")
+              "--catatan", "uji")
+    assert (a.tahun, a.buka, a.tutup, a.aktif, a.catatan) == (2027, date(2027, 1, 15), date(2027, 3, 31), True, "uji")
     sederhana = parse("periode-buat", "--tahun", "2028")
-    assert (sederhana.buka, sederhana.tutup, sederhana.aktif, sederhana.pembagi) == (None, None, False, None)
+    assert (sederhana.buka, sederhana.tutup, sederhana.aktif, sederhana.catatan) == (None, None, False, "")
+
+
+def test_periode_buat_bawaan_parameter_iid_mengikuti_tahun():
+    sederhana = parse("periode-buat", "--tahun", "2028")
+    assert (sederhana.pembagi, sederhana.min_urusan) == (None, None)       # None = ikut tabel juknis IID menurut tahun
+
+
+def test_periode_buat_membawa_parameter_iid_tahun_itu():
+    """Pembagi minimal dan syarat urusan wajib pelayanan dasar milik IID kabupaten (juknis Kemendagri); IIPD
+    memakai pembagi MAKS(2, n) dan batas 10 inovasi yang tetap."""
+    a = parse("periode-buat", "--tahun", "2027", "--pembagi", "16", "--min-urusan", "5")
+    assert (a.pembagi, a.min_urusan) == (16, 5)
+
+
+def test_periode_iid():
+    bawaan = parse("periode-iid")
+    assert (bawaan.tahun, bawaan.pembagi, bawaan.min_urusan) == (None, None, None)      # periode aktif, hanya tampilkan
+    a = parse("periode-iid", "2027", "--pembagi", "14", "--min-urusan", "6")
+    assert (a.tahun, a.pembagi, a.min_urusan) == (2027, 14, 6)
+
+
+@pytest.mark.parametrize("opsi,pesan", [(["--pembagi", "0"], "lebih dari 0"), (["--min-urusan", "-1"], "lebih dari 0"),
+                                        (["--pembagi", "dua"], "bukan bilangan bulat")])
+def test_periode_iid_menolak_angka_bukan_positif(capsys, opsi, pesan):
+    assert pesan in salah_pakai(capsys, "periode-iid", *opsi)
 
 
 def test_periode_buat_menolak_masukan_keliru(capsys):
     assert "--tahun" in salah_pakai(capsys, "periode-buat")
     assert "TTTT-BB-HH" in salah_pakai(capsys, "periode-buat", "--tahun", "2027", "--buka", "15/01/2027")
     assert "TTTT-BB-HH" in salah_pakai(capsys, "periode-buat", "--tahun", "2027", "--tutup", "2027-02-30")
-    assert "lebih dari 0" in salah_pakai(capsys, "periode-buat", "--tahun", "2027", "--pembagi", "0")
 
 
 def test_periode_aktifkan_dan_indikator_muat():
@@ -143,14 +166,39 @@ def test_perintah_tahun_wajib_ditolak_tanpa_tahun(capsys):
 
 
 def test_indikator_panduan():
-    a = parse("indikator-panduan", "2027", "3a", "--teks", "Unggah SK")
-    assert (a.tahun, a.kode, a.teks, a.berkas) == (2027, "3a", "Unggah SK", None)
+    a = parse("indikator-panduan", "2027", "18", "--teks", "Unggah SK")
+    assert (a.tahun, a.kode, a.aspek, a.teks, a.berkas) == (2027, "18", None, "Unggah SK", None)
+    b = parse("indikator-panduan", "2027", "3", "--aspek", "spd", "--berkas", "panduan.txt")
+    assert (b.kode, b.aspek, b.teks, b.berkas) == ("3", "spd", None, "panduan.txt")
+    assert parse("indikator-panduan", "2027", "3", "--aspek", "sipd").aspek == "sipd"
+    assert parse("indikator-panduan", "2027", "3", "--aspek", "spd-pd").aspek == "spd-pd"
+
+
+def test_indikator_panduan_aspek_hanya_spd_spd_pd_atau_sipd(capsys):
+    assert "invalid choice" in salah_pakai(capsys, "indikator-panduan", "2027", "3", "--aspek", "sid")
+    assert "invalid choice" in salah_pakai(capsys, "indikator-panduan", "2027", "3", "--aspek", "spd_pd")
+
+
+def test_opd_tambah():
+    a = parse("opd-tambah", "pkm-batutua", "Puskesmas Batutua")
+    assert (a.kode, a.nama, a.singkatan) == ("pkm-batutua", "Puskesmas Batutua", None)
+    assert parse("opd-tambah", "SDN1", "SD Negeri 1 Ba'a", "--singkatan", "SDN 1").singkatan == "SDN 1"
+
+
+def test_opd_tambah_wajib_kode_dan_nama(capsys):
+    assert "arguments are required" in salah_pakai(capsys, "opd-tambah")
+    assert "arguments are required" in salah_pakai(capsys, "opd-tambah", "PKM1")
 
 
 def test_pengguna_buat_bawaan():
     a = parse("pengguna-buat", "budi")
     assert (a.username, a.peran, a.opd, a.nama, a.email, a.nip, a.telepon) == ("budi", "operator", None, "", "", "", "")
     assert a.sandi is None and not a.sandi_stdin and not a.tanpa_sandi
+    assert a.admin_opd is False                              # Admin OPD harus diminta eksplisit
+
+
+def test_pengguna_buat_admin_opd():
+    assert parse("pengguna-buat", "budi", "--opd", "DINKES", "--admin-opd").admin_opd is True
 
 
 def test_pengguna_buat_lengkap():
@@ -180,6 +228,12 @@ def test_pengguna_ubah_bawaan_tidak_mengubah_apa_pun():
     a = parse("pengguna-ubah", "budi")
     assert (a.peran, a.opd, a.tanpa_opd, a.nama, a.email, a.nip, a.telepon, a.aktif, a.nonaktif) == (
         None, None, False, None, None, None, None, False, False)
+    assert (a.admin_opd, a.bukan_admin_opd) == (False, False)
+
+
+def test_pengguna_ubah_admin_opd():
+    assert parse("pengguna-ubah", "budi", "--admin-opd").admin_opd is True
+    assert parse("pengguna-ubah", "budi", "--bukan-admin-opd").bukan_admin_opd is True
 
 
 def test_pengguna_ubah_nilai_kosong_berbeda_dari_tidak_diberikan():
@@ -187,7 +241,8 @@ def test_pengguna_ubah_nilai_kosong_berbeda_dari_tidak_diberikan():
     assert parse("pengguna-ubah", "budi", "--nama", "").nama == ""
 
 
-@pytest.mark.parametrize("opsi", [["--aktif", "--nonaktif"], ["--opd", "DINKES", "--tanpa-opd"]])
+@pytest.mark.parametrize("opsi", [["--aktif", "--nonaktif"], ["--opd", "DINKES", "--tanpa-opd"],
+                                  ["--admin-opd", "--bukan-admin-opd"]])
 def test_pengguna_ubah_menolak_opsi_bertabrakan(capsys, opsi):
     assert "not allowed with" in salah_pakai(capsys, "pengguna-ubah", "budi", *opsi)
 

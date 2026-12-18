@@ -3,13 +3,15 @@
 Dipakai perintah CLI (``app/cli.py``) dan uji. Semua fungsi memakai sesi yang diberikan,
 hanya ``flush`` -- pemanggil yang menentukan kapan ``commit``. Idempoten: dijalankan ulang
 tidak menggandakan data dan tidak menimpa isian yang sudah diubah pengguna (kecuali katalog
-indikator, yang memang disegarkan dari ``app/iga.py``; kolom ``panduan`` tidak disentuh).
+indikator, yang memang disegarkan dari ``app/iga.py``; kolom ``panduan`` hanya diisi bila masih
+kosong, jadi teks buatan operator sistem tidak tertimpa).
 """
 import secrets
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +42,9 @@ async def isi_operator(db: AsyncSession, daftar_opd: list[OPD], sandi: str | Non
 
     ``sandi`` None membuat akun tanpa kata sandi lokal (hanya masuk lewat Esa Office). Kata sandi
     di-hash terpisah untuk tiap akun (garam berbeda), bukan satu hash yang dibagi.
+
+    Akun resmi OPD ini ditandai ``is_admin_opd`` (boleh mengisi Satuan Perangkat Daerah OPD-nya). Pegawai lain
+    yang masuk lewat Esa Office dibuatkan akun operator biasa (tanpa tanda itu) oleh ``esa_akun``.
     """
     menurut_username = {o.kode.lower(): o for o in daftar_opd}
     ada = set((await db.execute(
@@ -50,7 +55,7 @@ async def isi_operator(db: AsyncSession, daftar_opd: list[OPD], sandi: str | Non
             continue
         db.add(Pengguna(
             username=username, peran=k.OPERATOR, opd_id=opd.id, nama=f"Operator {opd.nama}"[:200],
-            password_hash=await hash_sandi(sandi) if sandi else None))
+            is_admin_opd=True, password_hash=await hash_sandi(sandi) if sandi else None))
         dibuat += 1
     await db.flush()
     return dibuat
@@ -79,21 +84,23 @@ async def aktifkan_periode(db: AsyncSession, periode: Periode) -> None:
 
 
 async def siapkan_periode(
-    db: AsyncSession, tahun: int, *, aktifkan: bool = True, pembagi_minimal: int | None = None,
-    min_urusan_yandas: int | None = None, window_buka: date | None = None,
-    window_tutup: date | None = None, catatan: str = "",
+    db: AsyncSession, tahun: int, *, aktifkan: bool = True, window_buka: date | None = None,
+    window_tutup: date | None = None, catatan: str = "", pembagi_minimal: int | None = None,
+    min_urusan_yandas: int | None = None,
 ) -> tuple[Periode, bool]:
     """Ambil periode ``tahun`` atau buat baru. -> (periode, apakah baru dibuat).
 
-    Nilai ``pembagi_minimal``/``min_urusan_yandas`` hanya dipakai saat membuat; periode yang sudah
-    ada tidak diubah. Mengaktifkan satu periode menonaktifkan periode aktif yang lain."""
+    Nilai window/catatan hanya dipakai saat membuat; periode yang sudah ada tidak diubah.
+    Periode baru menyimpan parameter IID tahunnya (``iga.parameter_iid``: pembagi minimal dan minimal urusan
+    wajib pelayanan dasar), kecuali dua nilai itu diberikan eksplisit. Mengaktifkan satu periode
+    menonaktifkan periode aktif yang lain."""
     periode = (await db.execute(select(Periode).where(Periode.tahun == tahun))).scalar_one_or_none()
     dibuat = periode is None
     if periode is None:
-        periode = Periode(
-            tahun=tahun, aktif=False, window_buka=window_buka, window_tutup=window_tutup, catatan=catatan,
-            pembagi_minimal=pembagi_minimal if pembagi_minimal is not None else iga.PEMBAGI_MINIMAL,
-            min_urusan_yandas=min_urusan_yandas if min_urusan_yandas is not None else iga.MIN_URUSAN_YANDAS)
+        pembagi, urusan = iga.parameter_iid(tahun)
+        periode = Periode(tahun=tahun, aktif=False, window_buka=window_buka, window_tutup=window_tutup,
+                          catatan=catatan, pembagi_minimal=pembagi_minimal or pembagi,
+                          min_urusan_yandas=min_urusan_yandas or urusan)
         db.add(periode)
         await db.flush()
     if aktifkan:
@@ -103,12 +110,13 @@ async def siapkan_periode(
 
 async def muat_indikator(db: AsyncSession, periode: Periode) -> int:
     """Isi/segarkan katalog indikator ``periode`` dari ``app/iga.py`` (INSERT ... ON CONFLICT DO UPDATE
-    pada (periode, nomor, sub)). -> jumlah baris katalog."""
+    pada (periode, aspek, nomor, sub)). Kolom ``panduan`` hanya diisi bila masih kosong.
+    -> jumlah baris katalog."""
     baris = baris_katalog(periode.id)
     stmt = pg_insert(Indikator).values(baris)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["periode_id", "nomor", "sub"],
-        set_={kolom: stmt.excluded[kolom] for kolom in KOLOM_KATALOG})
+    set_: dict[str, Any] = {kolom: stmt.excluded[kolom] for kolom in KOLOM_KATALOG}
+    set_["panduan"] = func.coalesce(func.nullif(Indikator.panduan, ""), stmt.excluded.panduan)
+    stmt = stmt.on_conflict_do_update(index_elements=["periode_id", "aspek", "nomor", "sub"], set_=set_)
     await db.execute(stmt)
     return len(baris)
 

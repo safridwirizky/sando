@@ -12,10 +12,12 @@ interface KelolaAkunViewProps {
     opd_id: number;
     nip?: string;
     telepon?: string;
+    is_admin_opd?: boolean;
   }) => Promise<void>;
   onNonaktifkan: (id: number) => Promise<void>;
   onAktifkan: (id: number) => Promise<void>;
   onResetSandi: (id: number, password: string) => Promise<void>;
+  onUbahAdminOpd: (id: number, isAdminOpd: boolean) => Promise<void>;
 }
 
 export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
@@ -25,6 +27,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
   onNonaktifkan,
   onAktifkan,
   onResetSandi,
+  onUbahAdminOpd,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -37,7 +40,10 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
   const [opdId, setOpdId] = useState<number>(opdList[0]?.id || 0);
   const [nip, setNip] = useState('');
   const [telepon, setTelepon] = useState('');
+  const [isAdminOpd, setIsAdminOpd] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Akun yang status Admin OPD-nya sedang diubah (tombol sakelarnya dikunci sementara).
+  const [ubahAdminId, setUbahAdminId] = useState<number | null>(null);
 
   // Reset password form state
   const [resetPassword, setResetPassword] = useState('');
@@ -57,6 +63,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
     setOpdId(opdList[0]?.id || 0);
     setNip('');
     setTelepon('');
+    setIsAdminOpd(false);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -74,6 +81,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
         opd_id: opdId,
         nip,
         telepon,
+        is_admin_opd: isAdminOpd,
       });
       resetCreateForm();
       setShowCreateModal(false);
@@ -103,6 +111,24 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
     }
   };
 
+  // Menjadikan/mencabut Admin OPD: pemegangnya boleh membuka dan mengubah Satuan Perangkat Daerah OPD-nya,
+  // jadi keduanya dikonfirmasi dulu.
+  const handleToggleAdminOpd = async (akun: AkunOPD) => {
+    const jadi = !akun.is_admin_opd;
+    const pesan = jadi
+      ? `Jadikan "${akun.username}" Admin OPD ${akun.opd.singkatan || akun.opd.kode}? Akun ini akan dapat membuka dan mengisi halaman Satuan Perangkat Daerah OPD tersebut.`
+      : `Cabut status Admin OPD dari "${akun.username}"? Halaman Satuan Perangkat Daerah tidak akan tampil lagi untuk akun ini.`;
+    if (!confirm(pesan)) return;
+    setUbahAdminId(akun.id);
+    try {
+      await onUbahAdminOpd(akun.id, jadi);
+    } catch (e: any) {
+      alert(e.message || 'Gagal mengubah status Admin OPD.');
+    } finally {
+      setUbahAdminId(null);
+    }
+  };
+
   const handleResetSandi = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
@@ -127,7 +153,8 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Kelola Akun OPD</h1>
           <p className="text-sm text-slate-500">
-            {akunList.length} akun operator terdaftar. Verifikator membuatkan akun untuk tiap perangkat daerah.
+            {akunList.length} akun operator terdaftar. Semua ASN dapat masuk lewat Esa Office, tetapi hanya operator
+            yang ditandai <b>Admin OPD</b> yang dapat membuka dan mengisi Satuan Perangkat Daerah OPD-nya.
           </p>
         </div>
 
@@ -162,13 +189,29 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                 <th className="py-3.5 px-4">Nama</th>
                 <th className="py-3.5 px-4">OPD</th>
                 <th className="py-3.5 px-4 text-center">Status</th>
+                <th
+                  className="py-3.5 px-4 text-center"
+                  title="Boleh membuka dan mengisi Satuan Perangkat Daerah OPD-nya"
+                >
+                  Admin OPD
+                </th>
                 <th className="py-3.5 px-4 text-center">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredList.map((akun) => (
                 <tr key={akun.id} className="hover:bg-slate-50/80 transition">
-                  <td className="py-3 px-4 font-bold text-slate-900">{akun.username}</td>
+                  <td className="py-3 px-4 font-bold text-slate-900">
+                    <div>{akun.username}</div>
+                    {akun.esa_office && (
+                      <span
+                        className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800"
+                        title="Akun ini masuk lewat SSO Esa Office"
+                      >
+                        Esa Office
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3 px-4 text-slate-700">{akun.nama}</td>
                   <td className="py-3 px-4 text-slate-700">{akun.opd.singkatan || akun.opd.kode}</td>
                   <td className="py-3 px-4 text-center">
@@ -182,6 +225,26 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                       </span>
                     )}
                   </td>
+                  <td className="py-3 px-4 text-center">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={akun.is_admin_opd}
+                      aria-label={`Admin OPD untuk ${akun.username}`}
+                      title={akun.is_admin_opd ? 'Admin OPD: klik untuk mencabut' : 'Klik untuk menjadikan Admin OPD'}
+                      disabled={ubahAdminId === akun.id}
+                      onClick={() => handleToggleAdminOpd(akun)}
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition disabled:opacity-50 ${
+                        akun.is_admin_opd ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                          akun.is_admin_opd ? 'translate-x-[18px]' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center justify-center space-x-2">
                       <button
@@ -189,8 +252,9 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                           setResetPassword('');
                           setResetTarget(akun);
                         }}
-                        title="Reset Sandi"
-                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        disabled={akun.esa_office}
+                        title={akun.esa_office ? 'Sandi akun Esa Office dikelola di Esa Office' : 'Reset Sandi'}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
                       </button>
@@ -211,7 +275,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
               ))}
               {filteredList.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-400">
+                  <td colSpan={6} className="py-10 text-center text-slate-400">
                     Tidak ada akun yang cocok.
                   </td>
                 </tr>
@@ -302,6 +366,22 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                   />
                 </div>
               </div>
+
+              <label className="flex items-start space-x-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isAdminOpd}
+                  onChange={(e) => setIsAdminOpd(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block font-semibold text-slate-700">Jadikan Admin OPD</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Boleh membuka dan mengisi halaman Satuan Perangkat Daerah OPD ini. Tanpa centang ini, halaman itu
+                    tidak tampil untuk akun tersebut.
+                  </span>
+                </span>
+              </label>
 
               <div className="flex justify-end space-x-2 pt-3 border-t">
                 <button

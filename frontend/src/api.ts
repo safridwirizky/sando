@@ -5,6 +5,8 @@ import {
   InovasiDetail,
   OPD,
   NilaiSPD,
+  NilaiSPDPD,
+  SPDPDData,
   RekapOPD,
   AkunOPD,
 } from './types';
@@ -43,9 +45,12 @@ export const URUSAN = [
   'Fungsi Penunjang / Sekretariat / Perencanaan',
 ];
 
-// Indikator SID 33 "Kemanfaatan Inovasi" (Lampiran II butir 33) punya 6 basis
+// Indikator SIPD 18 "Kemanfaatan Inovasi" (juknis IIPD Bab IX butir 18) punya 6 basis
 // ukur alternatif -- OPD memilih tepat satu, tiap basis punya ambang
-// parameter 1-3 sendiri (lihat PARAMETER_KEMANFAATAN di bawah).
+// parameter 1-3 sendiri (lihat PARAMETER_KEMANFAATAN di bawah). Nomor ini harus sama
+// dengan konstanta.NOMOR_KEMANFAATAN di backend.
+export const NOMOR_KEMANFAATAN = 18;
+
 export const BASIS_KEMANFAATAN: { kode: string; label: string }[] = [
   { kode: 'a', label: 'Jumlah penerima manfaat (orang)' },
   { kode: 'b', label: 'Cakupan unit penerima manfaat (persentase dari unit sasaran)' },
@@ -88,28 +93,25 @@ export const PARAMETER_KEMANFAATAN: Record<string, [string, string, string]> = {
   ],
 };
 
-// Klasifikasi kematangan per inovasi berdasarkan skor_klaim (0-111) -- bukan
-// bagian pedoman resmi BSKDN, konvensi internal untuk memantau kesiapan tiap
-// inovasi. Ambang batasnya harus sama persis dengan iga.KLASIFIKASI_KEMATANGAN
-// di backend.
-// Indikator SID yang bukti dukungnya lazim berupa surat/dokumen resmi (SK,
-// surat penugasan, undangan bimtek, dsb) -- untuk baris ini modal menampilkan
+// Indikator SIPD (nomor 1-20) yang bukti dukungnya lazim berupa surat/dokumen resmi
+// (SK, surat penugasan, undangan bimtek, DPA, dsb) -- untuk baris ini modal menampilkan
 // kolom nomor dan tanggal surat/dokumen tambahan. Harus sama persis dengan
 // iga.INDIKATOR_PERLU_DOKUMEN di backend.
-export const INDIKATOR_PERLU_DOKUMEN = [16, 17, 18, 20, 21, 22, 23, 24, 28, 31];
+export const INDIKATOR_PERLU_DOKUMEN = [1, 2, 3, 5, 6, 7, 8, 9, 13, 16];
 
-// Ekstensi berkas yang diterima per indikator SID. Default PDF saja, kecuali
-// indikator 35 (Video inovasi daerah, wajib video) dan indikator 25 & 30
-// (Sosialisasi Inovasi Daerah, Layanan Terintegrasi -- PDF atau gambar).
-// Harus sama persis dengan iga.ekstensi_sid_diizinkan() di backend --
-// pengecekan yang sesungguhnya tetap dilakukan di server, ini cuma untuk
-// atribut `accept` dan pesan bantuan di formulir.
+// Ekstensi berkas yang diterima. Satuan Pemerintah Daerah (IID): PDF saja. Satuan Perangkat Daerah
+// (IIPD): dokumen atau foto. SIPD/SID: default PDF saja, kecuali indikator yang bukti dukungnya
+// foto/tangkapan layar (PDF atau gambar) dan indikator 20 (Video inovasi daerah, wajib video).
+// Harus sama persis dengan iga.EKSTENSI_SPD, iga.EKSTENSI_SPD_PD dan iga.ekstensi_sid_diizinkan() di
+// backend -- pengecekan yang sesungguhnya tetap dilakukan di server, ini cuma untuk atribut
+// `accept` dan pesan bantuan di formulir.
 export const EKSTENSI_SPD = ['pdf'];
+export const EKSTENSI_SPD_PD = ['pdf', 'jpg', 'jpeg', 'png'];
 export const EKSTENSI_SID_DEFAULT = ['pdf'];
 export const EKSTENSI_SID_GAMBAR = ['pdf', 'jpg', 'jpeg', 'png'];
 export const EKSTENSI_SID_VIDEO = ['mp4', 'mov', 'avi', 'mkv', 'webm', 'wmv', 'm4v', '3gp', 'mpeg', 'mpg'];
-const INDIKATOR_SID_VIDEO = [35];
-const INDIKATOR_SID_GAMBAR = [25, 30];
+const INDIKATOR_SID_VIDEO = [20];
+const INDIKATOR_SID_GAMBAR = [4, 10, 11, 12, 14, 15, 18];
 
 export function ekstensiSidDiizinkan(nomorIndikator: number): string[] {
   if (INDIKATOR_SID_VIDEO.includes(nomorIndikator)) return EKSTENSI_SID_VIDEO;
@@ -121,6 +123,9 @@ export function acceptBerkas(ekstensi: string[]): string {
   return ekstensi.map((e) => `.${e}`).join(',');
 }
 
+// Klasifikasi kematangan per inovasi berdasarkan skor_klaim SIPD-nya sendiri (0-111) --
+// bukan bagian juknis, konvensi internal untuk memantau kesiapan tiap inovasi. Ambang
+// batasnya harus sama persis dengan iga.KLASIFIKASI_KEMATANGAN di backend.
 export const KLASIFIKASI_KEMATANGAN: Record<
   'danger' | 'warning' | 'hijau',
   { label: string; deskripsi: string; badge: string; dot: string; solid: string }
@@ -147,6 +152,109 @@ export const KLASIFIKASI_KEMATANGAN: Record<
     solid: 'bg-emerald-500 text-white',
   },
 };
+
+// Kategori IIPD (juknis Bab XI). Nama harus sama dengan iga.DAFTAR_KATEGORI_IIPD di backend; nilai
+// 20,00 masih "Belum Berkembang", "Kurang Inovatif" mulai dari lebih dari 20,00, dan seterusnya.
+export interface MetaKategori {
+  label: string;
+  rentang: string;
+  badge: string; // pil pada latar terang
+  bar: string; // batang/titik
+  teks: string;
+}
+
+export const DAFTAR_KATEGORI_IIPD: MetaKategori[] = [
+  {
+    label: 'Belum Berkembang',
+    rentang: '0 – 20',
+    badge: 'bg-rose-100 text-rose-800 border-rose-300',
+    bar: 'bg-rose-500',
+    teks: 'text-rose-600',
+  },
+  {
+    label: 'Kurang Inovatif',
+    rentang: '> 20 – 40',
+    badge: 'bg-orange-100 text-orange-800 border-orange-300',
+    bar: 'bg-orange-500',
+    teks: 'text-orange-600',
+  },
+  {
+    label: 'Cukup Inovatif',
+    rentang: '> 40 – 60',
+    badge: 'bg-amber-100 text-amber-800 border-amber-300',
+    bar: 'bg-amber-500',
+    teks: 'text-amber-600',
+  },
+  {
+    label: 'Inovatif',
+    rentang: '> 60 – 80',
+    badge: 'bg-sky-100 text-sky-800 border-sky-300',
+    bar: 'bg-sky-500',
+    teks: 'text-sky-600',
+  },
+  {
+    label: 'Sangat Inovatif',
+    rentang: '> 80 – 100',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    bar: 'bg-emerald-500',
+    teks: 'text-emerald-600',
+  },
+];
+
+const KATEGORI_TAK_DIKENAL: MetaKategori = {
+  label: '-',
+  rentang: '',
+  badge: 'bg-slate-100 text-slate-700 border-slate-300',
+  bar: 'bg-slate-400',
+  teks: 'text-slate-500',
+};
+
+export function metaKategori(nama: string | null | undefined): MetaKategori {
+  return DAFTAR_KATEGORI_IIPD.find((m) => m.label === nama) ?? { ...KATEGORI_TAK_DIKENAL, label: nama || '-' };
+}
+
+// Kategori IID Kabupaten (juknis IID Kemendagri Bab XI.B). Nama harus sama dengan iga.DAFTAR_KATEGORI_IID
+// di backend; batas bawah memakai nilai IID yang sudah dibulatkan dua desimal.
+export const DAFTAR_KATEGORI_IID: MetaKategori[] = [
+  {
+    label: 'Sangat Inovatif',
+    rentang: '≥ 65,01',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    bar: 'bg-emerald-500',
+    teks: 'text-emerald-600',
+  },
+  {
+    label: 'Inovatif',
+    rentang: '≥ 40,01',
+    badge: 'bg-sky-100 text-sky-800 border-sky-300',
+    bar: 'bg-sky-500',
+    teks: 'text-sky-600',
+  },
+  {
+    label: 'Kurang Inovatif',
+    rentang: '≥ 0,01',
+    badge: 'bg-amber-100 text-amber-800 border-amber-300',
+    bar: 'bg-amber-500',
+    teks: 'text-amber-600',
+  },
+  {
+    label: 'Tidak Dapat Dinilai',
+    rentang: '0',
+    badge: 'bg-slate-100 text-slate-700 border-slate-300',
+    bar: 'bg-slate-400',
+    teks: 'text-slate-500',
+  },
+];
+
+export function metaKategoriIID(nama: string | null | undefined): MetaKategori {
+  return DAFTAR_KATEGORI_IID.find((m) => m.label === nama) ?? { ...KATEGORI_TAK_DIKENAL, label: nama || '-' };
+}
+
+// Bilangan dengan koma desimal Indonesia: 25,2 -> "25,2"; 72.6 -> "72,60" (dua desimal).
+export function angka(nilai: number | null | undefined, desimal = 2): string {
+  if (nilai === null || nilai === undefined || Number.isNaN(nilai)) return '-';
+  return nilai.toLocaleString('id-ID', { minimumFractionDigits: desimal, maximumFractionDigits: desimal });
+}
 
 // Kosong berarti origin yang sama (proxy Vite dev, atau Nginx di produksi).
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -403,8 +511,15 @@ export async function selesaikanLoginEsa(tiket: string): Promise<UserProfile> {
   return profile;
 }
 
-export async function fetchRingkasan(): Promise<RingkasanStatistik> {
-  const res = await fetch(`${API_BASE}/api/statistik/ringkasan`, { headers: getHeaders() });
+// Parameter ?opd_id= untuk Perangkat Daerah yang dipilih verifikator/admin. Operator tidak perlu
+// menyebutnya (selalu PD-nya sendiri).
+function queryOpd(opdId?: number | null): string {
+  return opdId ? `?opd_id=${encodeURIComponent(String(opdId))}` : '';
+}
+
+// Tanpa opdId, verifikator/admin menerima tampilan seluruh daerah (sebaran kategori, tanpa proyeksi).
+export async function fetchRingkasan(opdId?: number | null): Promise<RingkasanStatistik> {
+  const res = await fetch(`${API_BASE}/api/statistik/ringkasan${queryOpd(opdId)}`, { headers: getHeaders() });
   if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil statistik ringkasan'));
   return await res.json();
 }
@@ -524,13 +639,15 @@ export async function verifyNilaiBukti(
   if (!res.ok) throw new Error(await extractError(res, 'Gagal memverifikasi nilai indikator'));
 }
 
-export async function fetchSpdData(): Promise<NilaiSPD[]> {
+// Satuan Pemerintah Daerah (SPD, IID kabupaten): 15 indikator/20 baris, nilai 0-3, satu isian untuk
+// seluruh kabupaten. Hanya verifikator/admin yang boleh membuka dan mengisinya (/api/spd).
+export async function fetchSpdPemda(): Promise<NilaiSPD[]> {
   const res = await fetch(`${API_BASE}/api/spd`, { headers: getHeaders() });
-  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil data SPD'));
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil data Satuan Pemerintah Daerah'));
   return await res.json();
 }
 
-export async function updateSpd(
+export async function updateSpdPemda(
   indikatorId: number,
   data: { pilihan: number; keterangan?: string; tautan?: string }
 ): Promise<void> {
@@ -539,10 +656,10 @@ export async function updateSpd(
     headers: getHeaders(),
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(await extractError(res, 'Gagal memperbarui SPD'));
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal memperbarui Satuan Pemerintah Daerah'));
 }
 
-export async function uploadBerkasSpd(indikatorId: number, file: File): Promise<void> {
+export async function uploadBerkasSpdPemda(indikatorId: number, file: File): Promise<void> {
   const formData = new FormData();
   formData.append('berkas', file);
 
@@ -551,15 +668,73 @@ export async function uploadBerkasSpd(indikatorId: number, file: File): Promise<
     headers: getAuthHeader(),
     body: formData,
   });
-  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengunggah berkas SPD'));
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengunggah berkas Satuan Pemerintah Daerah'));
 }
 
-export async function deleteBerkasSpd(indikatorId: number, berkasId: number): Promise<void> {
+export async function deleteBerkasSpdPemda(indikatorId: number, berkasId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/api/spd/${indikatorId}/berkas/${berkasId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   });
-  if (!res.ok) throw new Error(await extractError(res, 'Gagal menghapus berkas SPD'));
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal menghapus berkas Satuan Pemerintah Daerah'));
+}
+
+// Satuan Perangkat Daerah (SPD per OPD, IIPD): 6 indikator, nilai 0-4, satu isian per Perangkat Daerah
+// (/api/spd-opd). Operator hanya membukanya bila akunnya Admin OPD (is_admin_opd) dan selalu milik
+// OPD-nya sendiri; verifikator/admin wajib menyebut PD lewat opdId dan boleh memverifikasi tiap baris.
+export async function fetchSpdPd(opdId?: number | null): Promise<SPDPDData> {
+  const res = await fetch(`${API_BASE}/api/spd-opd${queryOpd(opdId)}`, { headers: getHeaders() });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil data Satuan Perangkat Daerah'));
+  return await res.json();
+}
+
+export async function updateSpdPd(
+  indikatorId: number,
+  data: { pilihan: number; keterangan?: string; tautan?: string },
+  opdId?: number | null
+): Promise<NilaiSPDPD> {
+  const res = await fetch(`${API_BASE}/api/spd-opd/${indikatorId}${queryOpd(opdId)}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal memperbarui Satuan Perangkat Daerah'));
+  return await res.json();
+}
+
+export async function uploadBerkasSpdPd(indikatorId: number, file: File, opdId?: number | null): Promise<void> {
+  const formData = new FormData();
+  formData.append('berkas', file);
+
+  const res = await fetch(`${API_BASE}/api/spd-opd/${indikatorId}/berkas${queryOpd(opdId)}`, {
+    method: 'POST',
+    headers: getAuthHeader(),
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengunggah berkas Satuan Perangkat Daerah'));
+}
+
+export async function deleteBerkasSpdPd(indikatorId: number, berkasId: number, opdId?: number | null): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/spd-opd/${indikatorId}/berkas/${berkasId}${queryOpd(opdId)}`, {
+    method: 'DELETE',
+    headers: getHeaders(),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal menghapus berkas Satuan Perangkat Daerah'));
+}
+
+// Keputusan verifikator atas satu indikator Satuan Perangkat Daerah (diterima/ditolak/menunggu).
+export async function verifySpdPd(
+  indikatorId: number,
+  data: { keputusan: 'menunggu' | 'diterima' | 'ditolak'; catatan: string },
+  opdId: number
+): Promise<NilaiSPDPD> {
+  const res = await fetch(`${API_BASE}/api/spd-opd/${indikatorId}/verifikasi${queryOpd(opdId)}`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal memverifikasi indikator Satuan Perangkat Daerah'));
+  return await res.json();
 }
 
 export async function fetchRekapOpd(): Promise<RekapOPD[]> {
@@ -587,6 +762,7 @@ export async function createAkunOpd(data: {
   opd_id: number;
   nip?: string;
   telepon?: string;
+  is_admin_opd?: boolean;
 }): Promise<AkunOPD> {
   const res = await fetch(`${API_BASE}/api/akun-opd`, {
     method: 'POST',
@@ -594,6 +770,18 @@ export async function createAkunOpd(data: {
     body: JSON.stringify(data),
   });
   if (!res.ok) throw new Error(await extractError(res, 'Gagal membuat akun OPD'));
+  return await res.json();
+}
+
+// Menjadikan/mencabut operator sebagai Admin OPD (boleh mengisi Satuan Perangkat Daerah OPD-nya).
+// Berlaku untuk akun sandi lokal maupun akun Esa Office; hanya verifikator/admin.
+export async function ubahAdminOpd(id: number, isAdminOpd: boolean): Promise<AkunOPD> {
+  const res = await fetch(`${API_BASE}/api/akun-opd/${id}/admin-opd`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify({ is_admin_opd: isAdminOpd }),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengubah status Admin OPD'));
   return await res.json();
 }
 

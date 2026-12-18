@@ -14,6 +14,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from app import iga
+from app import konstanta as k
 from app.data_awal import DAFTAR_OPD
 from app.laporan_pdf import (
     HasilImpor, LEBAR, OpsiImpor, _angka, _kata_signifikan, _mirip, _mirip_kata, _norm, _peta,
@@ -35,9 +36,9 @@ def opd_aktif():
 
 @pytest.fixture(scope="module")
 def indikator_sid():
-    """20 indikator SID (16-35) bertipe objek biasa: yang dipakai pengurai hanya atributnya."""
+    """20 indikator SIPD (nomor 1-20) bertipe objek biasa: yang dipakai pengurai hanya atributnya."""
     return [NS(id=100 + i, nomor=n, sub=s, nama=nama, parameter_1=p[0], parameter_2=p[1], parameter_3=p[2])
-            for i, (n, s, _v, nama, _b, _w, p) in enumerate(iga.SID)]
+            for i, (n, s, _v, nama, _b, _w, p, _panduan) in enumerate(iga.SID)]
 
 
 def ind(indikator_sid, nomor):
@@ -71,32 +72,32 @@ def test_angka_membuang_notasi_tahun_mundur():
 
 def test_pilihan_dari_angka_unik(indikator_sid):
     """"2" hanya ada pada parameter 2; "3" ada di ketiganya sehingga tidak membedakan apa-apa."""
-    assert tentukan_pilihan(ind(indikator_sid, 20), "2 kali dalam 3 tahun") == (2, 1.0)
+    assert tentukan_pilihan(ind(indikator_sid, 5), "2 kali dalam 3 tahun") == (2, 1.0)
 
 
 def test_pilihan_dari_kemiripan_teks(indikator_sid):
-    i16 = ind(indikator_sid, 16)
-    assert tentukan_pilihan(i16, "Peraturan Daerah")[0] == 3
-    assert tentukan_pilihan(i16, "Peraturan Kepala Daerah") == (2, 1.0)
+    i1 = ind(indikator_sid, 1)
+    assert tentukan_pilihan(i1, "Peraturan Daerah")[0] == 3
+    assert tentukan_pilihan(i1, "Peraturan Kepala Daerah") == (2, 1.0)
 
 
 @pytest.mark.parametrize("informasi", ["", "-", "  ", "12", "1.500", None])
 def test_pilihan_kosong_untuk_isian_yang_tak_bermakna(indikator_sid, informasi):
-    assert tentukan_pilihan(ind(indikator_sid, 16), informasi) == (0, 0.0)
+    assert tentukan_pilihan(ind(indikator_sid, 1), informasi) == (0, 0.0)
 
 
 def test_pilihan_nol_bila_tak_mirip_sama_sekali(indikator_sid):
-    pilihan, skor = tentukan_pilihan(ind(indikator_sid, 16), "xyz qqq")
+    pilihan, skor = tentukan_pilihan(ind(indikator_sid, 1), "xyz qqq")
     assert pilihan == 0 and skor < 0.3
 
 
 @pytest.mark.parametrize("basis", sorted(iga.PARAMETER_KEMANFAATAN))
 @pytest.mark.parametrize("indeks", [0, 1, 2])
 def test_pilihan_kemanfaatan_memakai_parameter_basisnya(indikator_sid, basis, indeks):
-    """Indikator 33 punya enam kumpulan parameter menurut basis ukur; teks yang sama dengan parameter
-    ke-``indeks`` basis itu harus kembali sebagai pilihan ke-``indeks``+1."""
+    """Indikator 18 (Kemanfaatan inovasi) punya enam kumpulan parameter menurut basis ukur; teks yang sama
+    dengan parameter ke-``indeks`` basis itu harus kembali sebagai pilihan ke-``indeks``+1."""
     teks = iga.PARAMETER_KEMANFAATAN[basis][indeks]
-    assert tentukan_pilihan(ind(indikator_sid, 33), teks, basis)[0] == indeks + 1
+    assert tentukan_pilihan(ind(indikator_sid, k.NOMOR_KEMANFAATAN), teks, basis)[0] == indeks + 1
 
 
 # ============================================================ header
@@ -424,47 +425,47 @@ def baris(nama, informasi="", bukti="", tautan=()):
 
 
 def test_cocokkan_baris_menurut_nama_indikator(indikator_sid):
-    i16 = ind(indikator_sid, 16)
+    i1 = ind(indikator_sid, 1)
     hasil, tak_cocok = cocokkan_baris(
-        [baris(i16.nama, "Peraturan Daerah", "Perda 5/2024", ["https://x/a.pdf"]),
+        [baris(i1.nama, "Peraturan Daerah", "Perda 5/2024", ["https://x/a.pdf"]),
          baris("Sesuatu yang sama sekali lain")], indikator_sid)
-    assert list(hasil) == [i16.id]
-    entri = hasil[i16.id]
-    assert entri["indikator"] is i16 and entri["skor_nama"] == 1.0 and entri["basis"] == ""
+    assert list(hasil) == [i1.id]
+    entri = hasil[i1.id]
+    assert entri["indikator"] is i1 and entri["skor_nama"] == 1.0 and entri["basis"] == ""
     assert entri["informasi"] == "Peraturan Daerah" and entri["tautan"] == ["https://x/a.pdf"]
     assert len(tak_cocok) == 1 and tak_cocok[0][0]["nama"] == "Sesuatu yang sama sekali lain"
     assert tak_cocok[0][1] < 0.55 and tak_cocok[0][2]                      # skor, nama indikator terdekat
 
 
 def test_cocokkan_baris_tahan_beda_huruf_besar_dan_titik(indikator_sid):
-    i16 = ind(indikator_sid, 16)
-    hasil, tak_cocok = cocokkan_baris([baris(i16.nama.upper() + ".")], indikator_sid)
-    assert i16.id in hasil and not tak_cocok
+    i1 = ind(indikator_sid, 1)
+    hasil, tak_cocok = cocokkan_baris([baris(i1.nama.upper() + ".")], indikator_sid)
+    assert i1.id in hasil and not tak_cocok
 
 
 def test_cocokkan_baris_kemanfaatan_mengambil_basis_yang_terisi(indikator_sid):
-    i33 = ind(indikator_sid, 33)
+    i18 = ind(indikator_sid, k.NOMOR_KEMANFAATAN)
     hasil, tak_cocok = cocokkan_baris([
         baris("Daftar penerima manfaat inovasi", "-", "Tidak Tersedia"),
         baris("Laporan keuangan tahunan", "Cakupan 30%", "Laporan 2023", ["https://x/k.pdf"]),
         baris("Laporan belanja inovasi", "-", "-"),
     ], indikator_sid)
     assert not tak_cocok
-    assert list(hasil) == [i33.id]
-    assert hasil[i33.id]["basis"] == "d" and hasil[i33.id]["informasi"] == "Cakupan 30%"
-    assert hasil[i33.id]["tautan"] == ["https://x/k.pdf"] and hasil[i33.id]["skor_nama"] == 1.0
+    assert list(hasil) == [i18.id]
+    assert hasil[i18.id]["basis"] == "d" and hasil[i18.id]["informasi"] == "Cakupan 30%"
+    assert hasil[i18.id]["tautan"] == ["https://x/k.pdf"] and hasil[i18.id]["skor_nama"] == 1.0
 
 
 def test_cocokkan_baris_kemanfaatan_tanpa_yang_terisi_memakai_yang_pertama(indikator_sid):
-    i33 = ind(indikator_sid, 33)
+    i18 = ind(indikator_sid, k.NOMOR_KEMANFAATAN)
     hasil, _ = cocokkan_baris([baris("Laporan belanja inovasi", "-", "-"),
                                baris("Laporan keuangan tahunan", "-", "-")], indikator_sid)
-    assert hasil[i33.id]["basis"] == "c"
+    assert hasil[i18.id]["basis"] == "c"
 
 
-def test_cocokkan_baris_tanpa_indikator_33_atau_tanpa_baris(indikator_sid):
-    tanpa33 = [i for i in indikator_sid if i.nomor != 33]
-    hasil, tak_cocok = cocokkan_baris([baris("Daftar penerima manfaat", "x", "y")], tanpa33)
+def test_cocokkan_baris_tanpa_indikator_kemanfaatan_atau_tanpa_baris(indikator_sid):
+    tanpa_kemanfaatan = [i for i in indikator_sid if i.nomor != k.NOMOR_KEMANFAATAN]
+    hasil, tak_cocok = cocokkan_baris([baris("Daftar penerima manfaat", "x", "y")], tanpa_kemanfaatan)
     assert hasil == {} and tak_cocok == []
     assert cocokkan_baris([], indikator_sid) == ({}, [])
 
