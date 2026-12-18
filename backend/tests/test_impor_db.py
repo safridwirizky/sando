@@ -63,16 +63,17 @@ def laporan(nama: str | None = NAMA, *, inisiator: str = "Inspektorat", urusan: 
         inisiator=inisiator, urusan=urusan, tujuan=tujuan, dibuat_oleh=dibuat_oleh)
 
 
-def baris_laporan(dunia: Dunia, *, pilihan16: int = 3) -> list[dict[str, Any]]:
+def baris_laporan(dunia: Dunia, *, pilihan1: int = 3) -> list[dict[str, Any]]:
     """Baris tabel indikator seperti hasil pembacaan PDF: tiga indikator dengan pilihan yang terbaca jelas
-    (16 -> ``pilihan16``, 17 -> 2, 20 -> 1), indikator kemanfaatan lewat basis ukur "d" (pilihannya tak
-    terbaca: 0), dan satu baris yang tidak cocok ke indikator manapun."""
-    i16, i17, i20 = (dunia.indikator_sid(n) for n in (16, 17, 20))
-    parameter16 = (i16.parameter_1, i16.parameter_2, i16.parameter_3)[pilihan16 - 1]
+    (1 -> ``pilihan1``, 2 -> 2, 5 -> 1), indikator kemanfaatan (18) lewat basis ukur "d" (pilihannya tak
+    terbaca: 0), dan satu baris yang tidak cocok ke indikator manapun. Nomor indikator SIPD menurut juknis
+    IIPD (1-20); pada Pedoman IGA indikator-indikator ini bernomor 16, 17, 20 dan 33."""
+    i1, i2, i5 = (dunia.indikator_sid(n) for n in (1, 2, 5))
+    parameter1 = (i1.parameter_1, i1.parameter_2, i1.parameter_3)[pilihan1 - 1]
     return [
-        {"nama": i16.nama, "informasi": parameter16, "bukti": "Perda 5/2024", "tautan": [URL_PERDA, URL_LAMPIRAN]},
-        {"nama": i17.nama, "informasi": i17.parameter_2, "bukti": "Tidak Tersedia", "tautan": []},
-        {"nama": i20.nama, "informasi": i20.parameter_1, "bukti": "Notulen rapat", "tautan": []},
+        {"nama": i1.nama, "informasi": parameter1, "bukti": "Perda 5/2024", "tautan": [URL_PERDA, URL_LAMPIRAN]},
+        {"nama": i2.nama, "informasi": i2.parameter_2, "bukti": "Tidak Tersedia", "tautan": []},
+        {"nama": i5.nama, "informasi": i5.parameter_1, "bukti": "Notulen rapat", "tautan": []},
         {"nama": "Laporan keuangan tahunan", "informasi": "Cakupan 30%", "bukti": "Laporan 2023",
          "tautan": [URL_KEUANGAN]},
         {"nama": "Sesuatu yang sama sekali lain", "informasi": "x", "bukti": "y", "tautan": []},
@@ -160,7 +161,7 @@ async def test_impor_membuat_inovasi_dan_nilai_indikatornya(jalan: Jalan, db: An
     assert "[laporan-a.pdf] 'Sesuatu yang sama sekali lain'" in h.keluar
     assert "1 indikator tertaut otomatis ke bukti dukung aslinya" in h.keluar
     assert "1 indikator tersimpan dengan pilihan terisi tapi TIDAK ditemukan anotasi tautan" in h.keluar
-    assert "[laporan-a.pdf] 20 Bimtek inovasi" in h.keluar            # pilihan terisi, bukti disebut, tanpa tautan
+    assert "[laporan-a.pdf] 5 Bimbingan teknis inovasi" in h.keluar            # pilihan terisi, bukti disebut, tanpa tautan
 
     inovasi = await inovasi_bernama(db, NAMA)
     assert (inovasi.periode_id, inovasi.opd_id) == (dunia.periode.id, dunia.opd["INSPEKTORAT"].id)
@@ -178,17 +179,17 @@ async def test_impor_membuat_inovasi_dan_nilai_indikatornya(jalan: Jalan, db: An
     assert "laporan-a.pdf" in inovasi.catatan_internal and "IND-2024.0017" in inovasi.catatan_internal
 
     nilai = await nilai_inovasi(db, inovasi.id)
-    i16, i17, i20, i33 = (dunia.indikator_sid(n) for n in (16, 17, 20, 33))
-    assert set(nilai) == {i16.id, i17.id, i20.id, i33.id}
-    assert [(nilai[i.id].pilihan, nilai[i.id].basis_ukur) for i in (i16, i17, i20, i33)] == [
+    i1, i2, i5, i18 = (dunia.indikator_sid(n) for n in (1, 2, 5, k.NOMOR_KEMANFAATAN))
+    assert set(nilai) == {i1.id, i2.id, i5.id, i18.id}
+    assert [(nilai[i.id].pilihan, nilai[i.id].basis_ukur) for i in (i1, i2, i5, i18)] == [
         (3, ""), (2, ""), (1, ""), (0, "d")]
-    assert [nilai[i.id].tautan for i in (i16, i17, i20, i33)] == [URL_PERDA, "", "", URL_KEUANGAN]
+    assert [nilai[i.id].tautan for i in (i1, i2, i5, i18)] == [URL_PERDA, "", "", URL_KEUANGAN]
     # tak ada yang otomatis dianggap terverifikasi: skornya baru dihitung sesudah verifikator memeriksanya
     assert {n.verifikasi for n in nilai.values()} == {k.MENUNGGU}
     assert {n.diperbarui_oleh_id for n in nilai.values()} == {admin.id}
-    assert nilai[i16.id].catatan.startswith("[Impor otomatis, keyakinan pilihan 100%]")
-    assert "tautan terlampir otomatis" in nilai[i16.id].catatan and URL_LAMPIRAN in nilai[i16.id].catatan
-    assert "PERLU diunggah ulang" in nilai[i20.id].catatan
+    assert nilai[i1.id].catatan.startswith("[Impor otomatis, keyakinan pilihan 100%]")
+    assert "tautan terlampir otomatis" in nilai[i1.id].catatan and URL_LAMPIRAN in nilai[i1.id].catatan
+    assert "PERLU diunggah ulang" in nilai[i5.id].catatan
 
     assert await jejak(db, "impor PDF (dibuat)") == [(str(inovasi.id), f"laporan-a.pdf -> {NAMA}")]
 
@@ -219,16 +220,16 @@ async def test_impor_perbarui_menimpa_isian_laporan_dan_membiarkan_sisanya(
     berkas = pdf.buat("laporan-a.pdf", laporan(), baris_laporan(dunia))
     await jalan("import-data", str(berkas))
     inovasi = await inovasi_bernama(db, NAMA)
-    i16, i17, i20 = (dunia.indikator_sid(n) for n in (16, 17, 20))
+    i1, i2, i5 = (dunia.indikator_sid(n) for n in (1, 2, 5))
 
     # suntingan operator sesudah impor: kolom yang tidak ada di laporan, dan satu pilihan indikator
     inovasi.pic_kontak = "0812-0000"
-    n17 = (await nilai_inovasi(db, inovasi.id))[i17.id]
-    n17.pilihan = 3
+    n2 = (await nilai_inovasi(db, inovasi.id))[i2.id]
+    n2.pilihan = 3
     await db.commit()
 
-    # laporan terbaru hanya memuat dua baris: indikator 16 (kini pilihan 1, tautan baru) dan kemanfaatan
-    baris = [{**baris_laporan(dunia, pilihan16=1)[0], "tautan": ["https://contoh.go.id/baru.pdf"]},
+    # laporan terbaru hanya memuat dua baris: indikator 1 (kini pilihan 1, tautan baru) dan kemanfaatan
+    baris = [{**baris_laporan(dunia, pilihan1=1)[0], "tautan": ["https://contoh.go.id/baru.pdf"]},
              baris_laporan(dunia)[3]]
     pdf.buat("laporan-a.pdf", laporan(tujuan="Tujuan yang diperbarui"), baris)
     h = await jalan("import-data", str(berkas), "--perbarui")
@@ -239,8 +240,8 @@ async def test_impor_perbarui_menimpa_isian_laporan_dan_membiarkan_sisanya(
     assert sesudah.id == inovasi.id and sesudah.tujuan == "Tujuan yang diperbarui"
     assert sesudah.pic_kontak == "0812-0000"
     nilai = await nilai_inovasi(db, inovasi.id)
-    assert (nilai[i16.id].pilihan, nilai[i16.id].tautan) == (1, "https://contoh.go.id/baru.pdf")
-    assert nilai[i17.id].pilihan == 3 and nilai[i20.id].pilihan == 1  # baris yang tak ada di laporan baru tak disentuh
+    assert (nilai[i1.id].pilihan, nilai[i1.id].tautan) == (1, "https://contoh.go.id/baru.pdf")
+    assert nilai[i2.id].pilihan == 3 and nilai[i5.id].pilihan == 1  # baris yang tak ada di laporan baru tak disentuh
     assert await jejak(db, "impor PDF (diperbarui)") == [(str(inovasi.id), f"laporan-a.pdf -> {NAMA}")]
 
 
@@ -296,7 +297,7 @@ async def test_impor_ke_periode_yang_dipilih_dengan_katalognya_sendiri(
 
 
 async def test_impor_hanya_mencocokkan_indikator_sid_yang_aktif(jalan: Jalan, db: Any, dunia: Dunia, pdf: Pdf) -> None:
-    mati = dunia.indikator_sid(20)
+    mati = dunia.indikator_sid(5)
     mati.aktif = False
     await db.commit()
     berkas = pdf.buat("laporan-a.pdf", laporan(), baris_laporan(dunia))
@@ -367,7 +368,7 @@ async def test_gagal_di_tengah_berkas_membatalkan_seluruh_tulisannya_dan_berkas_
     monkeypatch.setattr(il, "catatan_nilai", catatan_rusak)
     await administrator(db)
     rusak = baris_laporan(dunia)
-    rusak[1] = {**rusak[1], "informasi": "PICU-GALAT"}               # indikator 17: sesudah indikator 16 diproses
+    rusak[1] = {**rusak[1], "informasi": "PICU-GALAT"}               # indikator 2: sesudah indikator 1 diproses
     pdf.buat("1-gagal.pdf", laporan("Inovasi Gagal Tengah"), rusak)
     pdf.buat("2-baik.pdf", laporan("Inovasi Baik"), baris_laporan(dunia))
     pdf.buat("3-baik.pdf", laporan("Inovasi Baik Juga"), baris_laporan(dunia))
@@ -429,5 +430,5 @@ async def test_impor_ke_periode_tanpa_katalog_indikator(jalan: Jalan, db: Any, d
     berkas = pdf.buat("laporan-a.pdf", laporan(), baris_laporan(dunia))
     h = await jalan("import-data", str(berkas), "--tahun", "2028")
     assert h.kode == 1
-    assert "Periode 2028 belum punya katalog indikator SID. Jalankan dulu: uv run python -m app.cli indikator-muat 2028" in h.galat
+    assert "Periode 2028 belum punya katalog indikator SIPD. Jalankan dulu: uv run python -m app.cli indikator-muat 2028" in h.galat
     assert await jumlah_tersimpan(db) == (0, 0)

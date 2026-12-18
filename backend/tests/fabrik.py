@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 
 URL_BUKTI = "https://contoh.go.id/bukti"
 
-# Isian minimal agar sebuah inovasi lolos syarat kelayakan (tahap Penerapan sejak 2025,
-# rancang bangun 300 kata); indikator wajib tetap harus diisi lewat ``isi_pilihan_sid``.
+# Isian minimal agar sebuah inovasi lolos syarat kelayakan (tahap Penerapan sejak 2025 -- masuk jendela umur
+# IID tahun 2026 dan 2027 --, rancang bangun 300 kata); indikator wajib tetap harus diisi lewat
+# ``isi_pilihan_sid``.
 INOVASI_LAYAK: dict[str, Any] = {
     "tahapan": "penerapan", "tujuan": "x", "mulai_penerapan": "2025-06-01",
     "rancang_bangun": "kata " * 300,
@@ -133,11 +134,12 @@ def berkas_tersimpan(cfg: Any) -> list[str]:
 
 @dataclass
 class Dunia:
-    """Keadaan sesudah ``seed``: semua OPD Rote Ndao, satu periode aktif, dan katalog 40 indikator."""
+    """Keadaan sesudah ``seed``: semua OPD Rote Ndao, satu periode aktif, dan katalog 46 baris indikator."""
     opd: dict[str, "OPD"]
     periode: "Periode"
-    sid: list["Indikator"]          # 20 indikator, urut nomor
-    spd: list["Indikator"]          # 20 indikator, urut nomor lalu sub
+    sid: list["Indikator"]          # 20 indikator SIPD, urut nomor
+    spd: list["Indikator"]          # 20 baris SPD pemda (15 indikator, IID kabupaten), urut nomor lalu sub
+    spd_pd: list["Indikator"]       # 6 indikator Satuan Perangkat Daerah (IIPD), urut nomor
 
     def indikator_sid(self, nomor: int) -> "Indikator":
         return next(i for i in self.sid if i.nomor == nomor)
@@ -158,21 +160,23 @@ async def siapkan_dunia(db: Any, *, tahun: int = 2027, **opsi_periode: Any) -> D
         .order_by(Indikator.nomor, Indikator.sub))).scalars())
     return Dunia(
         opd={o.kode: o for o in daftar_opd}, periode=periode,
-        sid=[i for i in katalog if i.aspek == k.SID], spd=[i for i in katalog if i.aspek == k.SPD])
+        sid=[i for i in katalog if i.aspek == k.SID], spd=[i for i in katalog if i.aspek == k.SPD],
+        spd_pd=[i for i in katalog if i.aspek == k.SPD_PD])
 
 
 @dataclass
 class Pihak:
     """Tiga pengguna baku: operator DINKES (``op``), operator DISTANPANGAN (``op2``), dan
-    verifikator di BAPPERIDA (``vr``). Ketiganya sudah masuk dan berbagi satu klien HTTP."""
+    verifikator di BAPPERIDA (``vr``). Ketiganya sudah masuk dan berbagi satu klien HTTP. Kedua operator
+    adalah Admin OPD (``is_admin_opd``): boleh mengisi Satuan Perangkat Daerah OPD-nya."""
     op: Api
     op2: Api
     vr: Api
 
 
 async def siapkan_pihak(db: Any, klien: Any, dunia: Dunia) -> Pihak:
-    await buat_pengguna(db, "uji_dinkes", opd=dunia.opd["DINKES"])
-    await buat_pengguna(db, "uji_distan", opd=dunia.opd["DISTANPANGAN"])
+    await buat_pengguna(db, "uji_dinkes", opd=dunia.opd["DINKES"], is_admin_opd=True)
+    await buat_pengguna(db, "uji_distan", opd=dunia.opd["DISTANPANGAN"], is_admin_opd=True)
     await buat_pengguna(db, "uji_verif", peran=k.VERIFIKATOR, opd=dunia.opd["BAPPERIDA"])
     return Pihak(op=await masuk(klien, "uji_dinkes"), op2=await masuk(klien, "uji_distan"),
                  vr=await masuk(klien, "uji_verif"))
@@ -188,16 +192,16 @@ async def buat_inovasi(api: Api, nama: str, urusan: str = "Kesehatan", **lain: A
 
 
 def berkas_sid(ind: "Indikator", awalan: str = "sid") -> tuple[str, bytes, str]:
-    """(nama, isi, tipe) berkas contoh dengan ekstensi yang diizinkan indikator itu: indikator 35
+    """(nama, isi, tipe) berkas contoh dengan ekstensi yang diizinkan indikator itu: indikator 20
     (video inovasi daerah) hanya menerima video, yang lain PDF."""
-    if ind.nomor == 35:
+    if ind.nomor == 20:
         return f"{awalan}-{ind.id}.mp4", b"isi video uji", "video/mp4"
     return f"{awalan}-{ind.id}.pdf", b"isi SID uji", "application/pdf"
 
 
 async def isi_pilihan_sid(api: Api, inovasi_id: int, sid: list["Indikator"], *, pilihan: int = 3,
                           catatan: str = "SK terlampir") -> None:
-    """Pilih ``pilihan`` pada semua indikator SID (indikator 33 dengan basis ukur "a")."""
+    """Pilih ``pilihan`` pada semua indikator SIPD (indikator 18 dengan basis ukur "a")."""
     for ind in sid:
         isi: dict[str, Any] = {"pilihan": pilihan, "catatan": catatan}
         if ind.nomor == k.NOMOR_KEMANFAATAN:
@@ -243,7 +247,8 @@ async def inovasi_lengkap(pihak: Pihak, dunia: Dunia, nama: str, urusan: str = "
 
 
 async def buat_inovasi_terverifikasi(db: Any, dunia: Dunia, kode_opd: str, nama: str, urusan: str,
-                                     *, tahapan: str = k.PENERAPAN) -> "Inovasi":
+                                     *, tahapan: str = k.PENERAPAN, mulai: date | None = date(2025, 6, 1),
+                                     kembang: date | None = None) -> "Inovasi":
     """Sama hasilnya dengan ``inovasi_lengkap`` -- inovasi layak, seluruh 20 indikator SID berpilihan 3,
     berbukti tautan, diterima verifikator, status terverifikasi (skor 111) -- tetapi langsung ke
     basis data: untuk uji yang butuh belasan inovasi dan tidak sedang menguji jalur unggah."""
@@ -251,8 +256,8 @@ async def buat_inovasi_terverifikasi(db: Any, dunia: Dunia, kode_opd: str, nama:
 
     inovasi = Inovasi(
         periode_id=dunia.periode.id, opd_id=dunia.opd[kode_opd].id, nama=nama, urusan=urusan,
-        tahapan=tahapan, tujuan="x", mulai_penerapan=date(2025, 6, 1), rancang_bangun="kata " * 300,
-        status=k.TERVERIFIKASI)
+        tahapan=tahapan, tujuan="x", mulai_penerapan=mulai, pengembangan_terbaru=kembang,
+        rancang_bangun="kata " * 300, status=k.TERVERIFIKASI)
     db.add(inovasi)
     await db.flush()
     db.add_all([
@@ -275,6 +280,8 @@ async def bukti_sid(api: Api, inovasi_id: int, indikator_id: int) -> dict[str, A
     return next(b for b in r.json()["bukti"] if b["indikator_id"] == indikator_id)
 
 
+# ---- Satuan Pemerintah Daerah (IID kabupaten): GET /api/spd, diisi verifikator/admin
+
 async def baris_spd(api: Api, indikator_id: int) -> dict[str, Any]:
     r = await api.get("/api/spd")
     assert r.status_code == 200, (r.status_code, r.text[:200])
@@ -287,7 +294,87 @@ async def total_skor_spd(api: Api) -> float:
     return sum(float(b["skor"]) for b in r.json())
 
 
-async def proyeksi(api: Api, jenis: str = "proyeksi_terverifikasi") -> dict[str, Any]:
-    r = await api.get("/api/statistik/ringkasan")
+async def isi_spd_pemda(api: Api, indikator: list["Indikator"], *, pilihan: int = 3, tautan: str = URL_BUKTI) -> None:
+    """Isi semua baris SPD pemda dengan ``pilihan`` (0-3) dan tautan bukti, lewat PUT /api/spd/{id}."""
+    for ind in indikator:
+        r = await api.put(f"/api/spd/{ind.id}", {"pilihan": pilihan, "tautan": tautan})
+        assert r.status_code == 200, (ind.kode, r.status_code, r.text[:200])
+
+
+# ---- Satuan Perangkat Daerah (IIPD per OPD): /api/spd-opd, diisi Admin OPD
+
+def _jalur_spd_pd(indikator_id: int | None = None, opd_id: int | None = None, akhiran: str = "") -> str:
+    jalur = "/api/spd-opd" + (f"/{indikator_id}" if indikator_id is not None else "") + akhiran
+    return f"{jalur}?opd_id={opd_id}" if opd_id is not None else jalur
+
+
+async def spd_pd(api: Api, opd_id: int | None = None) -> dict[str, Any]:
+    """Isian SPD satu OPD persis seperti balasan ``GET /api/spd-opd`` (verifikator wajib menyebut ``opd_id``)."""
+    r = await api.get(_jalur_spd_pd(opd_id=opd_id))
     assert r.status_code == 200, (r.status_code, r.text[:200])
-    return dict(r.json()[jenis])
+    return dict(r.json())
+
+
+async def baris_spd_pd(api: Api, indikator_id: int, opd_id: int | None = None) -> dict[str, Any]:
+    return next(b for b in (await spd_pd(api, opd_id))["indikator"] if b["indikator_id"] == indikator_id)
+
+
+async def isi_spd_pd(api: Api, indikator: list["Indikator"], *, pilihan: int = 4, opd_id: int | None = None,
+                     tautan: str = URL_BUKTI) -> None:
+    """Isi semua indikator SPD satu OPD dengan ``pilihan`` dan tautan bukti (tanpa unggah berkas)."""
+    for ind in indikator:
+        r = await api.put(_jalur_spd_pd(ind.id, opd_id), {"pilihan": pilihan, "tautan": tautan})
+        assert r.status_code == 200, (ind.nomor, r.status_code, r.text[:200])
+
+
+async def verifikasi_semua_spd_pd(vr: Api, indikator: list["Indikator"], opd_id: int, keputusan: str = "diterima",
+                                  catatan: str = "") -> None:
+    for ind in indikator:
+        r = await vr.post(_jalur_spd_pd(ind.id, opd_id, "/verifikasi"), {"keputusan": keputusan, "catatan": catatan})
+        assert r.status_code == 200, (ind.nomor, r.status_code, r.text[:200])
+
+
+async def buat_spd_pd_terverifikasi(db: Any, dunia: Dunia, kode_opd: str, *, pilihan: int = 4) -> None:
+    """Enam indikator SPD satu OPD berpilihan ``pilihan``, berbukti tautan, dan diterima verifikator
+    (jumlah nilai 6 x pilihan) -- langsung ke basis data, untuk uji yang tidak sedang menguji API SPD."""
+    from app.models import NilaiSPD
+
+    db.add_all([
+        NilaiSPD(
+            periode_id=dunia.periode.id, opd_id=dunia.opd[kode_opd].id, indikator_id=ind.id, pilihan=pilihan,
+            tautan=URL_BUKTI, verifikasi=k.DITERIMA, verifikasi_bukti_berkas=[], verifikasi_bukti_tautan=URL_BUKTI,
+            verifikasi_bukti_pilihan=pilihan)
+        for ind in dunia.spd_pd])
+    await db.commit()
+
+
+async def buat_spd_pemda(db: Any, dunia: Dunia, *, pilihan: int = 3) -> None:
+    """Seluruh baris SPD pemda (tingkat kabupaten, ``opd_id`` kosong) berpilihan ``pilihan`` dan berbukti tautan."""
+    from app.models import NilaiSPD
+
+    db.add_all([NilaiSPD(periode_id=dunia.periode.id, opd_id=None, indikator_id=ind.id, pilihan=pilihan,
+                         tautan=URL_BUKTI) for ind in dunia.spd])
+    await db.commit()
+
+
+# ---- indeks dari ringkasan dashboard
+
+async def _ringkasan(api: Api, opd_id: int | None = None) -> dict[str, Any]:
+    r = await (api.get("/api/statistik/ringkasan", opd_id=opd_id) if opd_id is not None
+               else api.get("/api/statistik/ringkasan"))
+    assert r.status_code == 200, (r.status_code, r.text[:200])
+    return dict(r.json())
+
+
+async def proyeksi_iid(api: Api, jenis: str = "iid_terverifikasi") -> dict[str, Any]:
+    """IID Kabupaten dari ringkasan dashboard admin/verifikator (tanpa memilih PD)."""
+    hasil = await _ringkasan(api)
+    assert hasil["mode"] == "iid" and hasil[jenis] is not None, "hanya admin/verifikator tanpa opd_id yang melihat IID"
+    return dict(hasil[jenis])
+
+
+async def proyeksi(api: Api, jenis: str = "iipd_terverifikasi", opd_id: int | None = None) -> dict[str, Any]:
+    """IIPD satu OPD dari ringkasan dashboard. Operator: OPD-nya; verifikator wajib memberi ``opd_id``."""
+    hasil = await _ringkasan(api, opd_id)
+    assert hasil["mode"] == "iipd" and hasil[jenis] is not None, "tidak ada OPD terpilih: verifikator harus memberi opd_id"
+    return dict(hasil[jenis])

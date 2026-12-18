@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from app import cli
+from app import cli, iga
 from app import konstanta as k
 from app import migrasi_django as md
 from app.django_hash import DjangoPBKDF2Hasher, buat_hash_django
@@ -416,15 +416,128 @@ def test_skema_lama_tanpa_kolom_esa_memakai_nilai_bawaan():
 def test_kolom_opsional_yang_hilang_diisi_bawaan_tetapi_kolom_wajib_tidak():
     def mod(d):
         for b in d["inovasi_periode"]:
-            del b["pembagi_minimal"], b["min_urusan_yandas"]
+            del b["catatan"], b["window_buka"]
+        for b in d["inovasi_indikator"]:
+            del b["panduan"], b["wajib"]
     hasil = jalankan(mod)
-    assert not hasil.laporan.ada_galat
-    assert {(b["pembagi_minimal"], b["min_urusan_yandas"]) for b in hasil.tabel["periode"]} == {(14, 6)}
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    assert {(b["catatan"], b["window_buka"]) for b in hasil.tabel["periode"]} == {("", None)}
+    assert {(b["panduan"], b["wajib"]) for b in hasil.tabel["indikator"]} == {("", False)}
 
     def tanpa_kode(d):
         for b in d["inovasi_opd"]:
             del b["kode"]
     assert "opd.kode: kosong padahal wajib diisi" in pesan(jalankan(tanpa_kode))
+
+
+@pytest.mark.parametrize("mentah", [40000, -5, "banyak", None, 3.5])
+def test_kolom_periode_warisan_diabaikan_walau_isinya_rusak(mentah):
+    """``pembagi_minimal`` dan ``min_urusan_yandas`` di Django hanya informatif (bawaan 14 dan 6): parameter IID
+    periode diturunkan dari tahunnya, dan isi sumbernya -- sah atau tidak -- tidak pernah menjadi galat."""
+    hasil = jalankan(_set("inovasi_periode", 0, pembagi_minimal=mentah, min_urusan_yandas=mentah))
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    assert all(set(b) == {"id", "tahun", "window_buka", "window_tutup", "aktif", "catatan",
+                          "pembagi_minimal", "min_urusan_yandas"} for b in hasil.tabel["periode"])
+    assert hasil.tabel["periode"] == jalankan().tabel["periode"]
+
+
+def test_parameter_iid_periode_diturunkan_dari_tahunnya():
+    """Juknis IID: pembagi minimal dan minimal urusan wajib pelayanan dasar naik tiap tahun (2025: 10/3,
+    2026: 12/5, 2027: 14/6, ...); tahun di luar tabel memakai tahun terdekat. Nilai Django (14/6) diabaikan."""
+    def mod(d):
+        d["inovasi_periode"].append(dict(id=3, tahun=2027, window_buka=None, window_tutup=None,
+                                         min_urusan_yandas=6, aktif=0, catatan="", pembagi_minimal=14))
+        d["inovasi_periode"].append(dict(id=4, tahun=2035, window_buka=None, window_tutup=None,
+                                         min_urusan_yandas=1, aktif=0, catatan="", pembagi_minimal=1))
+        d["inovasi_periode"].append(dict(id=5, tahun=2020, window_buka=None, window_tutup=None,
+                                         min_urusan_yandas=99, aktif=0, catatan="", pembagi_minimal=99))
+    hasil = jalankan(mod)
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    parameter = {b["tahun"]: (b["pembagi_minimal"], b["min_urusan_yandas"]) for b in hasil.tabel["periode"]}
+    assert parameter == {2025: (10, 3), 2026: (12, 5), 2027: (14, 6), 2035: (18, 6), 2020: (10, 3)}
+    assert all(parameter[t] == iga.parameter_iid(t) for t in parameter)
+
+
+def test_operator_berkata_sandi_lokal_ditandai_admin_opd():
+    """Akun operator resmi OPD (kata sandi lokal, tak tertaut Esa Office) = Admin OPD; akun tertaut Esa Office,
+    admin, dan verifikator tidak: Admin OPD hanya relevan bagi operator dan diatur admin untuk akun SSO."""
+    hasil = jalankan()
+    assert {b["username"]: b["is_admin_opd"] for b in hasil.tabel["pengguna"]} == {
+        "admin": False, "dinkes": True, "verifikator": False, "pengguna-esa": False, "nonaktif": True}
+
+
+def test_operator_tertaut_esa_office_bukan_admin_opd_walau_punya_sandi_lokal():
+    hasil = jalankan(_set("inovasi_user", 1, identity_provider="esa-office", external_subject="sub-2"))
+    assert baris(hasil, "pengguna", 2)["is_admin_opd"] is False
+
+
+def test_nilai_spd_warisan_tanpa_opd_dan_belum_diverifikasi():
+    """Nilai SPD Pedoman IGA tingkat daerah ikut pindah, tetapi tanpa Perangkat Daerah dan berstatus
+    'menunggu': kolom-kolom baru itu tidak ada di Django dan terisi nilai bawaannya."""
+    def mod(d):
+        d["inovasi_indikator"].append(_indikator(4, "spd", 2, "", 1.0))
+        d["inovasi_nilaispd"].append(dict(
+            id=2, pilihan=0, keterangan="", tautan="", diperbarui_pada="2026-05-01 02:00:00",
+            diperbarui_oleh_id=None, indikator_id=4, periode_id=2))
+    hasil = jalankan(mod)
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    satu, dua = baris(hasil, "nilai_spd", 1), baris(hasil, "nilai_spd", 2)
+    assert (satu["pilihan"], satu["keterangan"], satu["tautan"]) == (3, "sesuai", "https://contoh.id/rpjmd")
+    for b in (satu, dua):
+        assert b["opd_id"] is None
+        assert (b["verifikasi"], b["catatan_verifikator"], b["diverifikasi_oleh_id"]) == (k.MENUNGGU, "", None)
+        assert (b["verifikasi_bukti_berkas"], b["verifikasi_bukti_tautan"], b["verifikasi_bukti_pilihan"]) \
+            == ([], "", 0)
+    assert satu["verifikasi_bukti_berkas"] is not dua["verifikasi_bukti_berkas"]      # bawaan disalin per baris
+    assert baris(hasil, "berkas_spd", 1)["nilai_id"] == 1                              # berkas buktinya ikut
+
+
+def test_penomoran_indikator_mengikuti_juknis_iipd():
+    hasil = jalankan()
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    spd, sid16, sid33a = (baris(hasil, "indikator", i) for i in (1, 2, 3))
+    assert (spd["aspek"], spd["nomor"], spd["aktif"]) == ("spd", 1, True)          # SPD pemda: nomor dan status tetap
+    assert (sid16["nomor"], sid16["sub"], sid16["aktif"]) == (1, "", True)
+    assert (sid33a["nomor"], sid33a["sub"]) == (33 - iga.SELISIH_NOMOR_SID, "a")
+    assert {b["aspek"] for b in hasil.tabel["indikator"]} == {"spd", "sid"}        # spd_pd belum ada di Django
+    catatan = [p for p in pesan(hasil, "info") if "Satuan Perangkat Daerah" in p]
+    assert len(catatan) == 1 and "`indikator-muat`" in catatan[0]
+
+
+def test_tanpa_indikator_tak_ada_catatan_tentang_satuan_perangkat_daerah():
+    assert not [p for p in pesan(md.ubah({}), "info") if "Satuan Perangkat Daerah" in p]
+
+
+@pytest.mark.parametrize("lama,baru", [(16, 1), (17, 2), (33, 18), (35, 20)])
+def test_nomor_sid_pedoman_iga_16_sampai_35_menjadi_1_sampai_20(lama, baru):
+    hasil = jalankan(_set("inovasi_indikator", 1, nomor=lama))
+    assert baris(hasil, "indikator", 2)["nomor"] == baru
+    assert hasil.laporan.masalah("peringatan") == []
+
+
+@pytest.mark.parametrize("nomor", [1, 15, 36, 99])
+def test_nomor_sid_di_luar_16_sampai_35_dibiarkan_dengan_peringatan(nomor):
+    hasil = jalankan(_set("inovasi_indikator", 1, nomor=nomor))
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    assert baris(hasil, "indikator", 2)["nomor"] == nomor
+    assert any("nomor SID di luar 16-35" in p for p in pesan(hasil, "peringatan"))
+
+
+def test_indikator_spd_pemda_tetap_bernomor_1_sampai_15_dan_statusnya_dibawa():
+    """Berbeda dengan SID, SPD pemda tidak dinomori ulang dan tidak diarsipkan: ia tetap dinilai (IID)."""
+    def mod(d):
+        d["inovasi_indikator"][0]["aktif"] = 0
+        d["inovasi_indikator"].append(_indikator(4, "spd", 15, "", 1.0, aktif=1))
+    hasil = jalankan(mod)
+    assert not hasil.laporan.ada_galat, pesan(hasil)
+    assert hasil.laporan.masalah("peringatan") == []
+    assert [(b["nomor"], b["aktif"]) for b in hasil.tabel["indikator"] if b["aspek"] == "spd"] \
+        == [(1, False), (15, True)]
+
+
+def test_indikator_sid_nonaktif_tetap_nonaktif_sesudah_penomoran_ulang():
+    hasil = jalankan(_set("inovasi_indikator", 1, aktif=0))
+    assert (baris(hasil, "indikator", 2)["nomor"], baris(hasil, "indikator", 2)["aktif"]) == (1, False)
 
 
 def test_tabel_kosong_tak_apa_apa():
@@ -483,12 +596,16 @@ GALAT = [
     ("periode-dua-aktif", _set("inovasi_periode", 0, aktif=1), "periode: lebih dari satu periode aktif"),
     ("periode-tahun-kembar", _set("inovasi_periode", 0, tahun=2026), "periode: (tahun) kembar"),
     ("periode-tahun-nol", _set("inovasi_periode", 0, tahun=0), "periode.tahun: di luar rentang"),
-    ("periode-pembagi-di-luar-smallint", _set("inovasi_periode", 0, pembagi_minimal=40000),
-     "periode.pembagi_minimal: di luar rentang"),
     ("periode-tanggal-rusak", _set("inovasi_periode", 1, window_buka="bukan-tanggal"),
      "periode.window_buka: bukan tanggal"),
     ("indikator-aspek-asing", _set("inovasi_indikator", 0, aspek="xyz"), "indikator.aspek: nilai tak dikenal"),
-    ("indikator-kunci-kembar", _salin_baris("inovasi_indikator", 0, id=9), "indikator: (periode_id, nomor, sub) kembar"),
+    ("indikator-kunci-kembar", _salin_baris("inovasi_indikator", 0, id=9),
+     "indikator: (periode_id, aspek, nomor, sub) kembar"),
+    ("indikator-sid-kembar-sesudah-penomoran-ulang", _salin_baris("inovasi_indikator", 1, id=9),
+     "indikator: (periode_id, aspek, nomor, sub) kembar"),
+    ("indikator-nomor-bentrok-dengan-hasil-penomoran-ulang",         # SID 16 -> 1, bentrok dengan SID 1 yang tak diubah
+     _salin_baris("inovasi_indikator", 1, id=9, nomor=1), "indikator: (periode_id, aspek, nomor, sub) kembar"),
+    ("indikator-nomor-terlalu-besar", _set("inovasi_indikator", 0, nomor=40000), "indikator.nomor: di luar rentang"),
     ("indikator-bobot-100", _set("inovasi_indikator", 0, bobot=100), "indikator.bobot: di luar rentang kolom"),
     ("indikator-bobot-bukan-angka", _set("inovasi_indikator", 0, bobot="banyak"), "indikator.bobot: bukan angka"),
     ("indikator-bobot-nan", _set("inovasi_indikator", 0, bobot=float("nan")), "indikator.bobot: bukan angka terhingga"),
@@ -498,7 +615,6 @@ GALAT = [
     ("nilai-spd-pilihan-negatif", _set("inovasi_nilaispd", 0, pilihan=-1), "nilai_spd.pilihan: di luar rentang 0..3"),
     ("nilai-spd-indikator-tak-ada", _set("inovasi_nilaispd", 0, indikator_id=99),
      "nilai_spd.indikator_id: merujuk indikator"),
-    ("nilai-spd-kembar", _salin_baris("inovasi_nilaispd", 0, id=2), "nilai_spd: (periode_id, indikator_id) kembar"),
     ("berkas-spd-nilai-tak-ada", _set("inovasi_berkasspd", 0, nilai_id=99), "berkas_spd.nilai_id: merujuk nilai_spd"),
     ("berkas-spd-berkas-null", _set("inovasi_berkasspd", 0, berkas=None), "berkas_spd.berkas: kosong padahal"),
     ("inovasi-status-asing", _set("inovasi_inovasi", 0, status="selesai"), "inovasi.status: nilai tak dikenal"),
@@ -534,7 +650,7 @@ def test_data_sah_tidak_menghasilkan_galat_palsu():
         d["inovasi_opd"][2]["esa_id"] = ""
         d["inovasi_user"][3]["external_subject"] = ""          # identitas kosong boleh kembar
         d["inovasi_user"][4]["identity_provider"] = "esa-office"
-        d["inovasi_nilaispd"][0]["pilihan"] = 0                # batas bawah
+        d["inovasi_nilaispd"][0]["pilihan"] = 3                # batas atas SPD pemda (IID: 0-3)
         d["inovasi_nilaisid"][0]["pilihan"] = 3                # batas atas
         d["inovasi_inovasi"][0]["lintang"] = 90.0
         d["inovasi_inovasi"][0]["bujur"] = -180.0
@@ -1396,7 +1512,10 @@ def test_spesifikasi_sama_dengan_model_orm():
             if " IN (" in sql:
                 assert set(re.findall(r"'([^']*)'", sql)) == set(untuk_kolom[kolom].pilihan or ()), sql
             elif m := re.search(r"BETWEEN (\d+) AND (\d+)", sql):
-                assert untuk_kolom[kolom].antara == (int(m[1]), int(m[2])), sql
+                # Boleh lebih sempit: nilai SPD Django (SPD pemda, IID) paling tinggi 3, sedangkan CHECK 0-4 juga
+                # melayani SPD perangkat daerah (IIPD) yang tidak ada di Django. Tidak boleh lebih lebar.
+                antara = untuk_kolom[kolom].antara
+                assert antara is not None and int(m[1]) <= antara[0] and antara[1] <= int(m[2]), sql
             else:
                 pytest.fail(f"CHECK yang belum dikenal migrasi: {sql}")
 

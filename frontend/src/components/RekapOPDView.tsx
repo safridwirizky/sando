@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { RekapOPD, InovasiRingkas } from '../types';
 import { Search, ChevronRight } from 'lucide-react';
+import { angka, metaKategori } from '../api';
 
 interface RekapOPDViewProps {
   rekapList: RekapOPD[];
   inovasiList: InovasiRingkas[];
   onSelectInovasi: (id: number) => void;
+  onBukaSpd: (opdId: number) => void;
 }
 
-export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiList, onSelectInovasi }) => {
+export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiList, onSelectInovasi, onBukaSpd }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedOpd, setSelectedOpd] = useState<RekapOPD | null>(null);
 
@@ -29,9 +31,10 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Rekapitulasi Inovasi Per OPD</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Rekapitulasi IIPD Per OPD</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Evaluasi keikutsertaan dan tingkat pemenuhan indikator kematangan inovasi tiap Perangkat Daerah Rote Ndao.
+            Indeks Inovasi Perangkat Daerah (IIPD) tiap Perangkat Daerah/Unit Pelaksana, diurut dari IIPD
+            terverifikasi tertinggi. IIPD = 25,2% &times; Skor SPD + 74,8% &times; Skor SIPD (skala 0&ndash;100).
           </p>
         </div>
 
@@ -55,9 +58,19 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
               <tr>
                 <th className="py-3.5 px-4">Nama Perangkat Daerah (OPD)</th>
                 <th className="py-3.5 px-4 text-center">Total Inovasi</th>
+                <th className="py-3.5 px-4 text-center">Tahap Penerapan</th>
                 <th className="py-3.5 px-4 text-center">Terverifikasi</th>
-                <th className="py-3.5 px-4 text-center">Layak IGA</th>
-                <th className="py-3.5 px-4 text-right">Rata Kematangan (SID)</th>
+                <th
+                  className="py-3.5 px-4 text-center"
+                  title="Inovasi yang memenuhi syarat kelayakan IIPD: rancang bangun minimal 300 kata dan indikator mandatori SIPD terisi"
+                >
+                  Layak IIPD
+                </th>
+                <th className="py-3.5 px-4 text-right" title="Satuan Perangkat Daerah (6 indikator, nilai 0-4)">
+                  Skor SPD
+                </th>
+                <th className="py-3.5 px-4 text-right">Skor SIPD</th>
+                <th className="py-3.5 px-4 text-right">IIPD Terverifikasi</th>
                 <th className="py-3.5 px-4 text-center">Aksi</th>
               </tr>
             </thead>
@@ -71,6 +84,9 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
                   <td className="py-3.5 px-4 text-center font-extrabold text-slate-800">
                     {row.jumlah}
                   </td>
+                  <td className="py-3.5 px-4 text-center font-bold text-slate-700">
+                    {row.penerapan}
+                  </td>
                   <td className="py-3.5 px-4 text-center">
                     <span className="inline-block px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">
                       {row.terverifikasi}
@@ -81,15 +97,40 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
                       {row.layak}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 text-right font-extrabold text-slate-900 text-sm">
-                    {row.rata_skor_terverifikasi.toFixed(2)}
+                  <td className="py-3.5 px-4 text-right">
+                    <div className="font-bold text-slate-900">{angka(row.skor_spd_terverifikasi)}</div>
+                    <div className="text-[11px] text-slate-400">klaim {angka(row.skor_spd_klaim)}</div>
                   </td>
-                  <td className="py-3.5 px-4 text-center">
+                  <td className="py-3.5 px-4 text-right">
+                    <div className="font-bold text-slate-900">{angka(row.skor_sipd_terverifikasi)}</div>
+                    <div className="text-[11px] text-slate-400">klaim {angka(row.skor_sipd_klaim)}</div>
+                  </td>
+                  <td className="py-3.5 px-4 text-right">
+                    <div className="font-extrabold text-slate-900 text-sm">{angka(row.iipd_terverifikasi)}</div>
+                    <span
+                      className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        metaKategori(row.kategori_terverifikasi).badge
+                      }`}
+                    >
+                      {row.kategori_terverifikasi}
+                    </span>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      klaim {angka(row.iipd_klaim)} ({row.kategori_klaim})
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 text-center whitespace-nowrap space-x-1.5">
                     <button
                       onClick={() => setSelectedOpd(row)}
                       className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded-lg text-xs"
                     >
-                      Rincian Inovasi
+                      Inovasi
+                    </button>
+                    <button
+                      onClick={() => onBukaSpd(row.opd.id)}
+                      title="Buka dan periksa Satuan Perangkat Daerah OPD ini"
+                      className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold rounded-lg text-xs"
+                    >
+                      SPD
                     </button>
                   </td>
                 </tr>
@@ -137,7 +178,7 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
                       <div className="text-[11px] text-slate-500 flex items-center space-x-2 mt-1">
                         <span>{inv.urusan}</span> &bull; 
                         <span className="capitalize">{inv.tahapan.replace('_', ' ')}</span> &bull; 
-                        <span>Skor Verifikasi: <b>{inv.skor_terverifikasi}</b></span>
+                        <span>Skor SIPD Terverifikasi: <b>{inv.skor_terverifikasi}</b> / 111</span>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />

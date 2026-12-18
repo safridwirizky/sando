@@ -1,4 +1,4 @@
-"""Inovasi daerah: CRUD, pengajuan, verifikasi, nilai indikator SID, bukti dukung, dan ekspor.
+"""Inovasi daerah: CRUD, pengajuan, verifikasi, nilai 20 indikator SIPD, bukti dukung, dan ekspor.
 
 Rute statis (``/inovasi/ekspor``, ``/inovasi/ekspor-rekap``) didaftarkan SEBELUM rute
 ``/inovasi/{inovasi_id}`` supaya tidak pernah tertukar dengan id.
@@ -98,7 +98,8 @@ async def ekspor_terfilter(data: EksporInovasiIn, pengguna: PenggunaLogin, db: D
             i.urusan,
             KLASIFIKASI_KEMATANGAN_LABEL.get(h.klasifikasi_kematangan, h.klasifikasi_kematangan),
             h.skor_klaim, h.skor_terverifikasi, h.persen_terverifikasi,
-            "Ya" if h.layak else "Tidak",
+            # Admin/verifikator menilai IID (termasuk syarat umur); operator menilai IIPD (tanpa syarat umur).
+            "Ya" if (h.layak_iid if pengguna.bisa_verifikasi else h.layak) else "Tidak",
             i.rancang_bangun, i.tujuan, i.manfaat, i.hasil,
         ])
     catat(db, pengguna, "ekspor CSV terfilter", "-", f"{len(daftar_terpilih)} inovasi")
@@ -227,7 +228,7 @@ async def verifikasi_inovasi(inovasi_id: int, data: VerifikasiInovasiIn, penggun
     return await detail_inovasi(db, inovasi, pengguna, simpanan)
 
 
-# ------------------------------------------------------------------ nilai indikator SID
+# ------------------------------------------------------------------ nilai indikator SIPD (aspek "sid")
 
 @router.put("/{inovasi_id}/nilai/{indikator_id}", response_model=BuktiOut)
 async def ubah_nilai(inovasi_id: int, indikator_id: int, data: BuktiIn, pengguna: PenggunaLogin,
@@ -240,7 +241,7 @@ async def ubah_nilai(inovasi_id: int, indikator_id: int, data: BuktiIn, pengguna
     if (ind.nomor == k.NOMOR_KEMANFAATAN and data.pilihan > 0
             and data.basis_ukur not in dict(iga.BASIS_KEMANFAATAN)):
         raise HTTPException(
-            400, "Indikator 33 (Kemanfaatan Inovasi) wajib memilih satu basis ukur "
+            400, "Indikator 18 (Kemanfaatan inovasi) wajib memilih satu basis ukur "
                  "(a-f) dulu -- tiap basis punya ambang parameter yang berbeda.")
 
     n = await ambil_atau_buat_nilai_sid(db, inovasi.id, ind.id)

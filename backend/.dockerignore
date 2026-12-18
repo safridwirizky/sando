@@ -1,0 +1,18 @@
+# Konteks build adalah folder backend/. Hal-hal di bawah ini tidak boleh masuk image.
+
+# Lingkungan dan cache lokal
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Rahasia dan data sungguhan (db.sqlite3 adalah data Django lama; :Zone.Identifier pendampingnya dari Windows)
+**/.env
+**/.env.*
+db.sqlite3*
+media
+
+# Uji tidak dibutuhkan saat berjalan
+tests

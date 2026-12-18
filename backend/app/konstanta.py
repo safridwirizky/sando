@@ -13,11 +13,15 @@ PERAN = (
     (OPERATOR, "Operator OPD"),
 )
 
-# --- aspek indikator
-SPD, SID = "spd", "sid"
+# --- aspek indikator (lihat app/iga.py). Dua "SPD" yang berbeda, jadi kodenya dibedakan:
+#   spd    = Satuan *Pemerintah* Daerah: 15 indikator IID, satu isian untuk kabupaten, diisi verifikator/admin
+#   spd_pd = Satuan *Perangkat* Daerah: 6 indikator IIPD, satu isian per Perangkat Daerah
+#   sid    = SIPD (Satuan Inovasi Perangkat Daerah) = SID pada IID: 20 indikator tiap inovasi
+SPD, SPD_PD, SID = "spd", "spd_pd", "sid"
 ASPEK = (
-    (SPD, "Satuan Pemerintah Daerah"),
-    (SID, "Satuan Inovasi Daerah"),
+    (SPD, "Satuan Pemerintah Daerah (SPD, IID)"),
+    (SPD_PD, "Satuan Perangkat Daerah (SPD, IIPD)"),
+    (SID, "Satuan Inovasi Perangkat Daerah (SIPD)"),
 )
 
 # --- status inovasi
@@ -77,8 +81,8 @@ VERIFIKASI = (
     (DITOLAK, "Ditolak"),
 )
 
-# --- indikator Kemanfaatan Inovasi (nomor 33) punya basis ukur sendiri
-NOMOR_KEMANFAATAN = 33
+# --- indikator Kemanfaatan inovasi (SIPD nomor 18; nomor 33 pada Pedoman IGA) punya basis ukur sendiri
+NOMOR_KEMANFAATAN = 18
 
 
 def label(pilihan: tuple[tuple[str, str], ...], nilai: str) -> str:

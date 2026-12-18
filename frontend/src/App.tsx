@@ -6,6 +6,7 @@ import {
   InovasiDetail,
   OPD,
   NilaiSPD,
+  SPDPDData,
   RekapOPD,
   AkunOPD,
 } from './types';
@@ -28,10 +29,15 @@ import {
   uploadBerkasBukti,
   deleteBerkasBukti,
   verifyNilaiBukti,
-  fetchSpdData,
-  updateSpd,
-  uploadBerkasSpd,
-  deleteBerkasSpd,
+  fetchSpdPemda,
+  updateSpdPemda,
+  uploadBerkasSpdPemda,
+  deleteBerkasSpdPemda,
+  fetchSpdPd,
+  updateSpdPd,
+  uploadBerkasSpdPd,
+  deleteBerkasSpdPd,
+  verifySpdPd,
   fetchRekapOpd,
   fetchOpdList,
   exportIgaCsv,
@@ -40,13 +46,15 @@ import {
   nonaktifkanAkun,
   aktifkanAkun,
   resetSandiAkun,
+  ubahAdminOpd,
 } from './api';
 
-import { Navbar } from './components/Navbar';
+import { Navbar, TabAktif, tabDiizinkan } from './components/Navbar';
 import { DashboardView } from './components/DashboardView';
 import { InovasiListView } from './components/InovasiListView';
 import { InovasiDetailView } from './components/InovasiDetailView';
 import { SPDView } from './components/SPDView';
+import { SPDPDView } from './components/SPDPDView';
 import { RekapOPDView } from './components/RekapOPDView';
 import { KelolaAkunView } from './components/KelolaAkunView';
 import { MonitoringView } from './components/MonitoringView';
@@ -55,15 +63,22 @@ import { LoginModal } from './components/LoginModal';
 
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'inovasi' | 'spd' | 'rekap' | 'akun' | 'monitoring'>('dashboard');
+  const [activeTab, setActiveTab] = useState<TabAktif>('dashboard');
 
   // Main state collections
   const [stats, setStats] = useState<RingkasanStatistik | null>(null);
   const [inovasiList, setInovasiList] = useState<InovasiRingkas[]>([]);
   const [opdList, setOpdList] = useState<OPD[]>([]);
-  const [spdData, setSpdData] = useState<NilaiSPD[] | null>(null);
+  // Satuan Pemerintah Daerah (IID kabupaten) dan Satuan Perangkat Daerah (IIPD, satu PD) dimuat terpisah.
+  const [spdPemda, setSpdPemda] = useState<NilaiSPD[] | null>(null);
+  const [spdPd, setSpdPd] = useState<SPDPDData | null>(null);
   const [rekapList, setRekapList] = useState<RekapOPD[]>([]);
   const [akunList, setAkunList] = useState<AkunOPD[]>([]);
+
+  // Perangkat Daerah yang dipilih verifikator/admin: satu untuk dashboard (kosong = IID seluruh
+  // kabupaten) dan satu untuk tab Satuan Perangkat Daerah (wajib dipilih). Operator selalu PD-nya sendiri.
+  const [dashOpdId, setDashOpdId] = useState<number | null>(null);
+  const [spdOpdId, setSpdOpdId] = useState<number | null>(null);
 
   // Selected item detail state
   const [selectedInovasiId, setSelectedInovasiId] = useState<number | null>(null);
@@ -91,14 +106,15 @@ export default function App() {
         setStats(null);
         setInovasiList([]);
         setOpdList([]);
-        setSpdData(null);
+        setSpdPemda(null);
+        setSpdPd(null);
         setRekapList([]);
         setAkunList([]);
         return;
       }
 
       const [st, list, opds] = await Promise.all([
-        fetchRingkasan(),
+        fetchRingkasan(uProfile.bisa_verifikasi ? dashOpdId : null),
         fetchInovasiList(),
         fetchOpdList(),
       ]);
@@ -108,12 +124,10 @@ export default function App() {
       setOpdList(opds);
 
       if (uProfile.bisa_verifikasi) {
-        const [spd, rkp, akun] = await Promise.all([fetchSpdData(), fetchRekapOpd(), fetchAkunOpdList()]);
-        setSpdData(spd);
+        const [rkp, akun] = await Promise.all([fetchRekapOpd(), fetchAkunOpdList()]);
         setRekapList(rkp);
         setAkunList(akun);
       } else {
-        setSpdData(null);
         setRekapList([]);
         setAkunList([]);
       }
@@ -156,6 +170,53 @@ export default function App() {
       });
   }, []);
 
+  // Halaman yang tidak boleh dibuka akun ini (mis. Satuan Perangkat Daerah bagi operator yang bukan Admin OPD,
+  // atau status Admin OPD dicabut saat halamannya terbuka) dialihkan ke dashboard.
+  useEffect(() => {
+    if (user && !tabDiizinkan(user, activeTab)) setActiveTab('dashboard');
+  }, [user?.id, user?.bisa_verifikasi, user?.is_admin_opd, activeTab]);
+
+  // Satuan Pemerintah Daerah (IID kabupaten): satu isian untuk seluruh kabupaten, hanya verifikator/admin.
+  useEffect(() => {
+    if (!user?.bisa_verifikasi || activeTab !== 'spd') return;
+    let dibatalkan = false;
+    fetchSpdPemda()
+      .then((data) => {
+        if (!dibatalkan) setSpdPemda(data);
+      })
+      .catch((err) => {
+        if (dibatalkan) return;
+        setSpdPemda(null);
+        alert('Gagal memuat data Satuan Pemerintah Daerah: ' + err.message);
+      });
+    return () => {
+      dibatalkan = true;
+    };
+  }, [activeTab, user?.id, user?.bisa_verifikasi]);
+
+  // Satuan Perangkat Daerah (IIPD) dimuat per Perangkat Daerah ketika halamannya dibuka atau PD yang dipilih
+  // berganti. Operator Admin OPD membuka PD-nya sendiri; verifikator/admin harus memilih PD lebih dulu.
+  useEffect(() => {
+    if (!user || activeTab !== 'spd_pd' || !tabDiizinkan(user, 'spd_pd')) return;
+    if (user.bisa_verifikasi && !spdOpdId) {
+      setSpdPd(null);
+      return;
+    }
+    let dibatalkan = false;
+    fetchSpdPd(user.bisa_verifikasi ? spdOpdId : null)
+      .then((data) => {
+        if (!dibatalkan) setSpdPd(data);
+      })
+      .catch((err) => {
+        if (dibatalkan) return;
+        setSpdPd(null);
+        alert('Gagal memuat data Satuan Perangkat Daerah: ' + err.message);
+      });
+    return () => {
+      dibatalkan = true;
+    };
+  }, [activeTab, user?.id, user?.bisa_verifikasi, user?.is_admin_opd, spdOpdId]);
+
   // Fetch Innovation Detail whenever an ID is selected
   useEffect(() => {
     if (selectedInovasiId) {
@@ -175,12 +236,21 @@ export default function App() {
     await login(username, pass);
     setSelectedInovasiId(null);
     setActiveTab('dashboard');
+    setDashOpdId(null);
+    setSpdOpdId(null);
+    setSpdPemda(null);
+    setSpdPd(null);
     await loadInitialData();
   };
 
   const handleLogout = async () => {
     await logout();
     setUser(null);
+    setActiveTab('dashboard');
+    setDashOpdId(null);
+    setSpdOpdId(null);
+    setSpdPemda(null);
+    setSpdPd(null);
     await loadInitialData();
   };
 
@@ -284,24 +354,82 @@ export default function App() {
     await loadInitialData();
   };
 
-  // SPD Handlers. Backend tidak punya alur klaim/verifikasi terpisah untuk SPD
-  // (hanya verifikator yang boleh mengubahnya sama sekali), jadi cukup satu aksi simpan.
-  const handleUpdateSpd = async (
+  // Dashboard: verifikator/admin memilih satu Perangkat Daerah (IIPD-nya dirinci) atau seluruh kabupaten (IID).
+  const handlePilihOpdDashboard = async (id: number | null) => {
+    setDashOpdId(id);
+    try {
+      setStats(await fetchRingkasan(id));
+    } catch (e: any) {
+      alert(e.message || 'Gagal mengambil statistik ringkasan.');
+    }
+  };
+
+  // Handler Satuan Pemerintah Daerah (IID kabupaten). Perubahan mengubah skor SPD kabupaten, sehingga
+  // ringkasan dashboard (IID) ikut disegarkan.
+  const segarkanSetelahSpdPemda = async () => {
+    await Promise.all([
+      fetchSpdPemda().then(setSpdPemda),
+      fetchRingkasan(user?.bisa_verifikasi ? dashOpdId : null).then(setStats),
+    ]);
+  };
+
+  const handleUpdateSpdPemda = async (
     indikatorId: number,
     data: { pilihan: number; keterangan?: string; tautan?: string }
   ) => {
-    await updateSpd(indikatorId, data);
-    await loadInitialData();
+    await updateSpdPemda(indikatorId, data);
+    await segarkanSetelahSpdPemda();
   };
 
-  const handleUploadBerkasSpd = async (indikatorId: number, file: File) => {
-    await uploadBerkasSpd(indikatorId, file);
-    await loadInitialData();
+  const handleUploadBerkasSpdPemda = async (indikatorId: number, file: File) => {
+    await uploadBerkasSpdPemda(indikatorId, file);
+    await segarkanSetelahSpdPemda();
   };
 
-  const handleDeleteBerkasSpd = async (indikatorId: number, berkasId: number) => {
-    await deleteBerkasSpd(indikatorId, berkasId);
-    await loadInitialData();
+  const handleDeleteBerkasSpdPemda = async (indikatorId: number, berkasId: number) => {
+    await deleteBerkasSpdPemda(indikatorId, berkasId);
+    await segarkanSetelahSpdPemda();
+  };
+
+  // Handler Satuan Perangkat Daerah (IIPD). Diisi per Perangkat Daerah oleh operator Admin OPD (PD-nya
+  // sendiri) atau verifikator/admin (PD yang dipilih), lalu tiap indikatornya diperiksa verifikator. Setiap
+  // perubahan mengubah skor SPD, sehingga ringkasan dashboard dan rekap OPD ikut disegarkan.
+  const opdSpdPd = (): number | null => (user?.bisa_verifikasi ? spdOpdId : null);
+
+  const segarkanSetelahSpdPd = async () => {
+    const tugas: Promise<unknown>[] = [
+      fetchSpdPd(opdSpdPd()).then(setSpdPd),
+      fetchRingkasan(user?.bisa_verifikasi ? dashOpdId : null).then(setStats),
+    ];
+    if (user?.bisa_verifikasi) tugas.push(fetchRekapOpd().then(setRekapList));
+    await Promise.all(tugas);
+  };
+
+  const handleUpdateSpdPd = async (
+    indikatorId: number,
+    data: { pilihan: number; keterangan?: string; tautan?: string }
+  ) => {
+    await updateSpdPd(indikatorId, data, opdSpdPd());
+    await segarkanSetelahSpdPd();
+  };
+
+  const handleUploadBerkasSpdPd = async (indikatorId: number, file: File) => {
+    await uploadBerkasSpdPd(indikatorId, file, opdSpdPd());
+    await segarkanSetelahSpdPd();
+  };
+
+  const handleDeleteBerkasSpdPd = async (indikatorId: number, berkasId: number) => {
+    await deleteBerkasSpdPd(indikatorId, berkasId, opdSpdPd());
+    await segarkanSetelahSpdPd();
+  };
+
+  const handleVerifySpdPd = async (
+    indikatorId: number,
+    data: { keputusan: 'menunggu' | 'diterima' | 'ditolak'; catatan: string }
+  ) => {
+    if (!spdOpdId) return;
+    await verifySpdPd(indikatorId, data, spdOpdId);
+    await segarkanSetelahSpdPd();
   };
 
   // Ekspor resmi format IGA lewat backend (hanya inovasi terverifikasi & layak).
@@ -321,6 +449,7 @@ export default function App() {
     opd_id: number;
     nip?: string;
     telepon?: string;
+    is_admin_opd?: boolean;
   }) => {
     await createAkunOpd(data);
     await loadInitialData();
@@ -341,6 +470,12 @@ export default function App() {
     await loadInitialData();
   };
 
+  // Admin OPD: operator yang ditandai boleh membuka dan mengisi Satuan Perangkat Daerah OPD-nya.
+  const handleUbahAdminOpd = async (id: number, isAdminOpd: boolean) => {
+    const akun = await ubahAdminOpd(id, isAdminOpd);
+    setAkunList((daftar) => daftar.map((a) => (a.id === akun.id ? akun : a)));
+  };
+
   if (loading && !stats) {
     return (
       <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
@@ -350,7 +485,7 @@ export default function App() {
           className="w-12 h-12 rounded-2xl object-cover animate-bounce mb-3 shadow-lg shadow-emerald-500/30"
         />
         <h2 className="text-lg font-bold">Memuat System SANDO...</h2>
-        <p className="text-xs text-slate-400 mt-1">Indeks Inovasi Daerah Kemendagri &bull; Kab. Rote Ndao</p>
+        <p className="text-xs text-slate-400 mt-1">Indeks Inovasi Perangkat Daerah &bull; Kab. Rote Ndao</p>
       </div>
     );
   }
@@ -365,6 +500,12 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={(t) => {
           setSelectedInovasiId(null);
+          // Satuan Perangkat Daerah bagi verifikator/admin yang belum memilih PD mengikuti PD yang sedang
+          // dirinci di dashboard.
+          if (t === 'spd_pd' && user?.bisa_verifikasi && !spdOpdId && dashOpdId) {
+            setSpdPd(null);
+            setSpdOpdId(dashOpdId);
+          }
           setActiveTab(t);
         }}
         onOpenLogin={() => setShowLoginModal(true)}
@@ -414,11 +555,21 @@ export default function App() {
           <DashboardView
             stats={stats}
             user={user}
+            opdList={opdList}
+            opdId={dashOpdId}
+            onPilihOpd={handlePilihOpdDashboard}
             onOpenNewInovasi={() => {
               setEditingInovasi(null);
               setShowFormModal(true);
             }}
-            onNavigateTab={(tab) => setActiveTab(tab)}
+            onNavigateTab={(tab) => {
+              // Dari dashboard yang sedang merinci satu PD, Satuan Perangkat Daerah langsung membuka PD yang sama.
+              if (tab === 'spd_pd' && user.bisa_verifikasi && dashOpdId) {
+                setSpdPd(null);
+                setSpdOpdId(dashOpdId);
+              }
+              setActiveTab(tab);
+            }}
             onExportCsv={handleExportCsv}
           />
         ) : activeTab === 'inovasi' ? (
@@ -434,10 +585,25 @@ export default function App() {
           />
         ) : activeTab === 'spd' ? (
           <SPDView
-            spdData={spdData}
-            onUpdateSpd={handleUpdateSpd}
-            onUploadBerkas={handleUploadBerkasSpd}
-            onDeleteBerkas={handleDeleteBerkasSpd}
+            spdData={spdPemda}
+            onUpdateSpd={handleUpdateSpdPemda}
+            onUploadBerkas={handleUploadBerkasSpdPemda}
+            onDeleteBerkas={handleDeleteBerkasSpdPemda}
+          />
+        ) : activeTab === 'spd_pd' ? (
+          <SPDPDView
+            user={user}
+            opdList={opdList}
+            opdId={spdOpdId}
+            onPilihOpd={(id) => {
+              setSpdPd(null);
+              setSpdOpdId(id);
+            }}
+            spdData={spdPd}
+            onUpdateSpd={handleUpdateSpdPd}
+            onUploadBerkas={handleUploadBerkasSpdPd}
+            onDeleteBerkas={handleDeleteBerkasSpdPd}
+            onVerifySpd={handleVerifySpdPd}
           />
         ) : activeTab === 'rekap' ? (
           <RekapOPDView
@@ -446,6 +612,11 @@ export default function App() {
             onSelectInovasi={(id) => {
               setSelectedInovasiId(id);
               setActiveTab('inovasi');
+            }}
+            onBukaSpd={(opdId) => {
+              setSpdPd(null);
+              setSpdOpdId(opdId);
+              setActiveTab('spd_pd');
             }}
           />
         ) : activeTab === 'monitoring' ? (
@@ -465,6 +636,7 @@ export default function App() {
             onNonaktifkan={handleNonaktifkanAkun}
             onAktifkan={handleAktifkanAkun}
             onResetSandi={handleResetSandi}
+            onUbahAdminOpd={handleUbahAdminOpd}
           />
         ) : null}
 

@@ -107,6 +107,13 @@ async def test_isi_yang_penting_pindah_dengan_benar(jalan: Jalan, db: Any, tmp_p
     assert opd["DINKES"]["esa_id"] == "opd-001" and opd["BAPPEDA"]["aktif"] is False
     periode = {b["tahun"]: b for b in await baris_tabel(db, "periode")}
     assert (periode[2025]["aktif"], periode[2026]["aktif"]) == (False, True)
+    assert (periode[2025]["pembagi_minimal"], periode[2025]["min_urusan_yandas"]) == (10, 3)    # parameter IID menurut tahun
+    assert (periode[2026]["pembagi_minimal"], periode[2026]["min_urusan_yandas"]) == (12, 5)
+    assert (dinkes.is_admin_opd, esa.is_admin_opd, admin.is_admin_opd) == (True, False, False)    # operator bersandi lokal
+    spd = (await baris_tabel(db, "nilai_spd"))[0]                    # SPD pemda: isian kabupaten, tanpa Perangkat Daerah
+    assert spd["opd_id"] is None and spd["pilihan"] == 3 and spd["verifikasi"] == k.MENUNGGU
+    indikator = {(b["aspek"], b["nomor"], b["sub"]): b for b in await baris_tabel(db, "indikator")}
+    assert set(indikator) == {("spd", 1, ""), ("sid", 1, ""), ("sid", 18, "a")}                 # SID 16-35 -> 1-20
     sid = {b["id"]: b for b in await baris_tabel(db, "nilai_sid")}
     assert sid[1]["verifikasi"] == k.DITERIMA and sid[1]["verifikasi_bukti_berkas"] == [1]    # JSONB: daftar id berkas
     berkas = (await baris_tabel(db, "berkas_sid"))[0]

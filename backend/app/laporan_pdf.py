@@ -2,8 +2,8 @@
 
 Dipakai untuk memulihkan data yang hilang (mis. basis data terhapus) selama inovasi yang
 bersangkutan sudah pernah diregistrasikan dan laporan PDF-nya masih bisa diunduh ulang dari
-sistem BSKDN -- laporan itu memuat profil inovasi (1.1-1.21) dan tabel 20 indikator SID (16-35)
-secara lengkap.
+sistem BSKDN -- laporan itu memuat profil inovasi (1.1-1.21) dan tabel 20 indikator SID (nomor 16-35
+pada Pedoman IGA; di SANDO menjadi indikator SIPD 1-20 menurut juknis IIPD) secara lengkap.
 
     uv run python -m app.cli import-data berkas1.pdf berkas2.pdf
     uv run python -m app.cli import-data folder_laporan/            # semua *.pdf di folder
@@ -152,19 +152,125 @@ def _pilihan_dari_angka_unik(teks: str, params: tuple) -> int | None:
     return kandidat.pop() if len(kandidat) == 1 else None
 
 
+# Redaksi parameter 1-3 menurut Pedoman IGA 2026 -- yang dikutip laporan PDF BSKDN pada kolom "Informasi" --
+# bagi indikator yang kalimatnya disunting juknis IIPD (dikunci menurut nomor SIPD 1-20; indikator 18
+# memakai ``iga.PARAMETER_KEMANFAATAN``). Skornya sama (1-3), hanya redaksinya yang berbeda; ``tentukan_pilihan``
+# mencocokkan ke redaksi katalog maupun redaksi asli ini supaya akurasinya tidak turun.
+PARAMETER_PEDOMAN_IGA: dict[int, tuple[str, str, str]] = {
+    1: (
+        "SK Kepala Daerah atau SK Kepala Perangkat Daerah a.n. Kepala Daerah",
+        "Peraturan Kepala Daerah",
+        "Peraturan Daerah",
+    ),
+    2: (
+        "1-10 SDM",
+        "11-30 SDM",
+        "Lebih dari 30 SDM",
+    ),
+    3: (
+        "Satu tahun anggaran",
+        "Dua tahun berturut-turut",
+        "T-0, T-1, dan T-2",
+    ),
+    4: (
+        "Manual atau non elektronik",
+        "Didukung perangkat elektronik",
+        "Didukung sistem informasi daring atau AI",
+    ),
+    5: (
+        "1 kali dalam 3 tahun",
+        "2 kali dalam 3 tahun",
+        "3 kali atau lebih",
+    ),
+    6: (
+        "RKPD T-1 atau T-2",
+        "RKPD T-1 dan T-2",
+        "RKPD T-1, T-2, dan T-0",
+    ),
+    7: (
+        "3 aktor termasuk pelaksana",
+        "4 aktor",
+        "5 aktor atau lebih",
+    ),
+    8: (
+        "Ada pelaksana tanpa surat penetapan",
+        "Surat Penugasan Kepala Perangkat Daerah atau setara",
+        "SK Kepala Daerah atau SK Kepala Perangkat Daerah a.n. Kepala Daerah",
+    ),
+    9: (
+        "2 Perangkat Daerah",
+        "3-4 Perangkat Daerah",
+        "5 Perangkat Daerah atau lebih",
+    ),
+    10: (
+        "Foto kegiatan berlatar spanduk inovasi",
+        "Konten media sosial atau pemberitaan milik pemda",
+        "Media berita bukan milik pemerintah daerah",
+    ),
+    11: (
+        "Buku manual cetak",
+        "Buku dalam bentuk elektronik",
+        "Buku yang dapat diakses secara daring",
+    ),
+    12: (
+        "1 dari 4 metode",
+        "2 dari 4 metode",
+        "3 metode atau lebih",
+    ),
+    13: (
+        "Hasil diperoleh 6 hari atau lebih",
+        "Hasil diperoleh 2-5 hari",
+        "Hasil diperoleh 1 hari",
+    ),
+    14: (
+        "≤ 50% atau tidak ada pengaduan",
+        "51% s.d. 90%",
+        "≥ 91%",
+    ),
+    15: (
+        "Layanan berjalan terpisah atau independen",
+        "Terintegrasi dalam satu portal unit organisasi",
+        "Terintegrasi dengan unit organisasi lain",
+    ),
+    16: (
+        "Pernah 1 kali direplikasi",
+        "Pernah 2 kali di daerah berbeda",
+        "Pernah 3 kali di daerah berbeda",
+    ),
+    19: (
+        "Laporan monev internal pemda",
+        "Laporan Survei Kepuasan Masyarakat",
+        "Monev eksternal berbasis penelitian atau kajian",
+    ),
+    20: (
+        "Memenuhi 1-2 unsur substansi",
+        "Memenuhi 3-4 unsur substansi",
+        "Memenuhi 5 unsur substansi",
+    ),
+}
+
+
+def _kandidat_parameter(indikator: "Indikator", basis: str) -> list[tuple[str, str, str]]:
+    if indikator.nomor == k.NOMOR_KEMANFAATAN:
+        return [iga.PARAMETER_KEMANFAATAN.get(basis or "a", iga.PARAMETER_KEMANFAATAN["a"])]
+    kandidat = [(indikator.parameter_1, indikator.parameter_2, indikator.parameter_3)]
+    asli = PARAMETER_PEDOMAN_IGA.get(indikator.nomor)
+    if asli is not None and asli != kandidat[0]:
+        kandidat.append(asli)
+    return kandidat
+
+
 def tentukan_pilihan(indikator: "Indikator", informasi: str, basis: str = "") -> tuple:
     """-> (pilihan 0-3, skor_keyakinan 0-1)."""
     teks = (informasi or "").strip()
     if not teks or teks == "-" or teks.replace(".", "").isdigit():
         return 0, 0.0
-    if indikator.nomor == 33:
-        params = iga.PARAMETER_KEMANFAATAN.get(basis or "a", iga.PARAMETER_KEMANFAATAN["a"])
-    else:
-        params = (indikator.parameter_1, indikator.parameter_2, indikator.parameter_3)
-    idx = _pilihan_dari_angka_unik(teks, params)
-    if idx is not None:
-        return idx + 1, 1.0
-    skor = [_mirip(teks, p) for p in params]
+    kandidat = _kandidat_parameter(indikator, basis)
+    for params in kandidat:
+        idx = _pilihan_dari_angka_unik(teks, params)
+        if idx is not None:
+            return idx + 1, 1.0
+    skor = [max(_mirip(teks, params[i]) for params in kandidat) for i in range(3)]
     terbaik = max(range(3), key=lambda i: skor[i])
     if skor[terbaik] < 0.3:
         return 0, skor[terbaik]
@@ -367,11 +473,11 @@ def extract_baris_indikator(pdf) -> list:
     return baris
 
 
-# Enam baris "basis ukur" indikator 33 (Lampiran II butir 33 a-f) muncul di
-# laporan sebagai baris tabel tersendiri dengan kalimat panjang pada kolom
+# Enam baris "basis ukur" indikator Kemanfaatan inovasi (nomor 33 pada Pedoman IGA, 18 di SANDO; Lampiran II
+# butir 33 a-f) muncul di laporan sebagai baris tabel tersendiri dengan kalimat panjang pada kolom
 # "Indikator SID", bukan sebagai nama indikator biasa -- dikenali lewat kata
 # kunci, bukan posisi, supaya tidak bergantung urutan baris di laporan.
-POLA_BASIS_33 = [
+POLA_BASIS_KEMANFAATAN = [
     ("a", r"daftar penerima manfaat|jumlah pengguna.*penerima manfaat"),
     ("b", r"perbandingan rekapitulasi jumlah unit"),
     ("c", r"laporan belanja"),
@@ -386,14 +492,14 @@ AMBANG_NAMA = 0.55
 def cocokkan_baris(baris_list: list, indikator_sid: list) -> tuple:
     """-> (dict indikator_id -> {indikator, informasi, bukti, basis, skor_nama},
     list baris yang tidak berhasil dicocokkan ke indikator manapun)."""
-    ind33 = next((i for i in indikator_sid if i.nomor == 33), None)
-    hasil, tak_cocok, kandidat_33 = {}, [], []
+    ind_manfaat = next((i for i in indikator_sid if i.nomor == k.NOMOR_KEMANFAATAN), None)
+    hasil, tak_cocok, kandidat_manfaat = {}, [], []
 
     for b in baris_list:
-        basis_cocok = next((kode for kode, pola in POLA_BASIS_33
+        basis_cocok = next((kode for kode, pola in POLA_BASIS_KEMANFAATAN
                             if re.search(pola, b["nama"], re.IGNORECASE)), None)
         if basis_cocok:
-            kandidat_33.append((basis_cocok, b))
+            kandidat_manfaat.append((basis_cocok, b))
             continue
         terbaik, skor_terbaik = None, 0.0
         for ind in indikator_sid:
@@ -407,12 +513,12 @@ def cocokkan_baris(baris_list: list, indikator_sid: list) -> tuple:
         else:
             tak_cocok.append((b, skor_terbaik, terbaik.nama if terbaik else None))
 
-    if ind33 and kandidat_33:
-        terisi = [(kode, b) for kode, b in kandidat_33
+    if ind_manfaat and kandidat_manfaat:
+        terisi = [(kode, b) for kode, b in kandidat_manfaat
                   if b["informasi"].strip() not in ("", "-")
                   and b["bukti"].strip().lower() != "tidak tersedia"]
-        kode, b = terisi[0] if terisi else kandidat_33[0]
-        hasil[ind33.id] = {"indikator": ind33, "informasi": b["informasi"],
+        kode, b = terisi[0] if terisi else kandidat_manfaat[0]
+        hasil[ind_manfaat.id] = {"indikator": ind_manfaat, "informasi": b["informasi"],
                            "bukti": b["bukti"], "tautan": b.get("tautan", []),
                            "basis": kode, "skor_nama": 1.0}
     return hasil, tak_cocok

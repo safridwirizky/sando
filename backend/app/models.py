@@ -111,6 +111,11 @@ class Pengguna(Base):
 
     ``password_hash`` NULL berarti akun tak punya kata sandi lokal (hanya masuk
     lewat Esa Office), setara kata sandi "tidak dapat dipakai" pada Django.
+
+    ``is_admin_opd``: semua ASN boleh masuk lewat Esa Office dan menjadi operator OPD-nya, tetapi hanya
+    operator ber-``is_admin_opd`` yang boleh membuka dan mengisi Satuan Perangkat Daerah (SPD, IIPD) OPD-nya.
+    Bendera ini tidak pernah datang dari Esa Office; admin yang mengaturnya (Kelola Akun atau CLI). Bagi
+    admin dan verifikator bendera ini tidak berpengaruh -- mereka sudah boleh mengakses SPD semua OPD.
     """
 
     __tablename__ = "pengguna"
@@ -130,6 +135,7 @@ class Pengguna(Base):
     identity_provider: Mapped[str] = _teks(40)
     external_subject: Mapped[str] = _teks(255)
     is_active: Mapped[bool] = _benar()
+    is_admin_opd: Mapped[bool] = _salah()
     # Dipertahankan dari Django: dipakai pengaman penautan akun (esa_akun.py) untuk
     # mengenali akun berhak istimewa yang dibuat lewat `createsuperuser`.
     is_staff: Mapped[bool] = _salah()
@@ -169,14 +175,15 @@ class Periode(Base):
     tahun: Mapped[int] = mapped_column(Integer, unique=True)
     window_buka: Mapped[Optional[date]] = mapped_column(Date)
     window_tutup: Mapped[Optional[date]] = mapped_column(Date)
-    # Jumlah inovasi pembagi rata-rata kematangan. 14 pada 2027, naik ke 16 (2028), 18 (2029).
-    pembagi_minimal: Mapped[int] = mapped_column(
-        SmallInteger, default=iga.PEMBAGI_MINIMAL, server_default=text(str(iga.PEMBAGI_MINIMAL)))
-    # Urusan wajib pelayanan dasar minimal. 6 (seluruhnya) mulai 2027.
-    min_urusan_yandas: Mapped[int] = mapped_column(
-        SmallInteger, default=iga.MIN_URUSAN_YANDAS, server_default=text(str(iga.MIN_URUSAN_YANDAS)))
     aktif: Mapped[bool] = _salah()
     catatan: Mapped[str] = _teks_panjang()
+    # Parameter IID tahun penilaian (``iga.parameter_iid``; IID Surat BSKDN Bab XIV): pembagi minimal rata-rata
+    # kematangan dan minimal urusan wajib pelayanan dasar. Dibaca ``penilaian.proyeksi_iid``. IIPD memakai
+    # pembagi tetap MAKS(2, n) dan tidak mengenal syarat urusan, jadi tidak terpengaruh.
+    pembagi_minimal: Mapped[int] = mapped_column(
+        SmallInteger, default=iga.PEMBAGI_MINIMAL, server_default=text(str(iga.PEMBAGI_MINIMAL)))
+    min_urusan_yandas: Mapped[int] = mapped_column(
+        SmallInteger, default=iga.MIN_URUSAN_YANDAS, server_default=text(str(iga.MIN_URUSAN_YANDAS)))
 
     __table_args__ = (
         # Paling banyak satu periode aktif; mengaktifkan satu periode berarti
@@ -186,33 +193,42 @@ class Periode(Base):
 
 
 class Indikator(Base):
-    """Satu baris skor dalam Lampiran II Pedoman IGA.
+    """Satu baris skor: IID (kabupaten) dan IIPD (per Perangkat Daerah) berbagi tabel ini.
 
-    Aspek SPD diisi sekali per tahun oleh perangkat daerah yang membidangi inovasi.
-    Aspek SID diisi ulang untuk setiap inovasi yang dilaporkan. Nomor 1-15 untuk SPD,
-    16-35 untuk SID; ``sub`` ("a"/"b") bila indikator dipecah.
+    Tiga aspek (``konstanta.ASPEK``):
+
+    * ``spd``    Satuan *Pemerintah* Daerah -- 15 indikator IID (20 baris dengan sub a/b), nilai 0-3, diisi
+                 SEKALI per tahun untuk seluruh kabupaten (``nilai_spd.opd_id`` kosong).
+    * ``spd_pd`` Satuan *Perangkat* Daerah -- 6 indikator IIPD, nilai 0-4 (``parameter_0..4``), diisi untuk
+                 SETIAP Perangkat Daerah/Unit (``nilai_spd.opd_id`` terisi).
+    * ``sid``    SIPD = SID -- 20 indikator, parameter 1-3, diisi ulang untuk setiap inovasi.
+
+    Penomoran dimulai dari 1 di tiap aspek, jadi pasangan (aspek, nomor, sub) -- bukan nomor saja -- yang
+    unik. ``parameter_0`` dan ``parameter_4`` hanya terisi pada ``spd_pd``.
     """
 
     __tablename__ = "indikator"
 
     id: Mapped[int] = _pk()
     periode_id: Mapped[int] = _fk("periode.id", "CASCADE", index=False)
-    aspek: Mapped[str] = mapped_column(String(3))
+    aspek: Mapped[str] = mapped_column(String(8))
     nomor: Mapped[int] = mapped_column(SmallInteger)
     sub: Mapped[str] = _teks(2)
     variabel: Mapped[str] = mapped_column(String(60))
     nama: Mapped[str] = mapped_column(String(200))
     bobot: Mapped[Decimal] = mapped_column(Numeric(4, 2))
     wajib: Mapped[bool] = _salah()                     # indikator mandatori
+    parameter_0: Mapped[str] = _teks(250)              # SPD: uraian skor 0
     parameter_1: Mapped[str] = mapped_column(String(250))
     parameter_2: Mapped[str] = mapped_column(String(250))
     parameter_3: Mapped[str] = mapped_column(String(250))
-    panduan: Mapped[str] = _teks_panjang()             # dokumen dukung yang diminta juknis
+    parameter_4: Mapped[str] = _teks(250)              # SPD: uraian skor 4
+    panduan: Mapped[str] = _teks_panjang()             # data/bukti dukung yang diminta juknis
     aktif: Mapped[bool] = _benar()
 
     __table_args__ = (
-        UniqueConstraint("periode_id", "nomor", "sub"),
-        CheckConstraint("aspek IN ('spd', 'sid')", name="aspek"),
+        UniqueConstraint("periode_id", "aspek", "nomor", "sub"),
+        CheckConstraint("aspek IN ('spd', 'spd_pd', 'sid')", name="aspek"),
     )
 
     @property
@@ -220,29 +236,57 @@ class Indikator(Base):
         return f"{self.nomor}{self.sub}"
 
     @property
+    def pilihan_maks(self) -> int:
+        """Nilai tertinggi yang boleh dipilih: 4 pada SPD perangkat daerah, 3 pada lainnya."""
+        return iga.maks_pilihan(self.aspek)
+
+    @property
     def skor_maks(self) -> Decimal:
-        return self.bobot * 3
+        return self.bobot * self.pilihan_maks
 
     def teks_parameter(self, pilihan: int) -> str:
-        return {1: self.parameter_1, 2: self.parameter_2, 3: self.parameter_3}.get(pilihan, "")
+        return {0: self.parameter_0, 1: self.parameter_1, 2: self.parameter_2,
+                3: self.parameter_3, 4: self.parameter_4}.get(pilihan, "")
 
     def __str__(self) -> str:
         return f"{self.kode}. {self.nama}"
 
 
-# ------------------------------------------------------------------ SPD (daerah)
+# ------------------------------------------------------------------ SPD (kabupaten dan per Perangkat Daerah)
 
 class NilaiSPD(Base):
-    """Indikator tingkat daerah. Satu baris per indikator per periode."""
+    """Nilai satu indikator SPD pada satu periode, beserta bukti dukungnya. Dua jenis baris:
+
+    * ``opd_id`` KOSONG -- Satuan Pemerintah Daerah (IID): indikator aspek ``spd``, nilai 0-3, satu baris per
+      (periode, indikator) untuk seluruh kabupaten, diisi verifikator/admin (tanpa keputusan verifikasi).
+    * ``opd_id`` TERISI -- Satuan Perangkat Daerah (IIPD): indikator aspek ``spd_pd``, nilai 0-4, satu baris
+      per (periode, OPD, indikator), diisi operator ber-``is_admin_opd`` lalu diperiksa verifikator.
+
+    Aturan bukti dan verifikasinya sama dengan ``NilaiSID`` (lihat ``penilaian.skor_nilai`` dan
+    ``penilaian.verifikasi_efektif``): nilai tanpa berkas/tautan bernilai nol, dan keputusan
+    verifikator gugur sendiri bila bukti atau pilihannya berubah. Batas atas nilai per aspek ditegakkan
+    router (``Indikator.pilihan_maks``); basis data hanya menjaga 0-4."""
 
     __tablename__ = "nilai_spd"
 
     id: Mapped[int] = _pk()
     periode_id: Mapped[int] = _fk("periode.id", "CASCADE", index=False)
+    opd_id: Mapped[Optional[int]] = _fk("opd.id", "RESTRICT", nullable=True)
     indikator_id: Mapped[int] = _fk("indikator.id", "CASCADE")
     pilihan: Mapped[int] = mapped_column(SmallInteger, default=0, server_default=text("0"))
     keterangan: Mapped[str] = _teks_panjang()
     tautan: Mapped[str] = _teks(500)
+
+    verifikasi: Mapped[str] = mapped_column(
+        String(15), default=k.MENUNGGU, server_default=k.MENUNGGU)
+    catatan_verifikator: Mapped[str] = _teks_panjang()
+    diverifikasi_oleh_id: Mapped[Optional[int]] = _fk("pengguna.id", "SET NULL", nullable=True)
+    verifikasi_bukti_berkas: Mapped[list[int]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"))
+    verifikasi_bukti_tautan: Mapped[str] = _teks(500)
+    verifikasi_bukti_pilihan: Mapped[int] = mapped_column(
+        SmallInteger, default=0, server_default=text("0"))
+
     diperbarui_oleh_id: Mapped[Optional[int]] = _fk("pengguna.id", "SET NULL", nullable=True)
     diperbarui_pada: Mapped[datetime] = _waktu_ubah()
 
@@ -252,8 +296,12 @@ class NilaiSPD(Base):
         order_by=lambda: (BerkasSPD.diunggah_pada, BerkasSPD.id))
 
     __table_args__ = (
-        UniqueConstraint("periode_id", "indikator_id"),
-        CheckConstraint("pilihan BETWEEN 0 AND 3", name="pilihan"),
+        UniqueConstraint("periode_id", "opd_id", "indikator_id"),
+        # NULL dianggap berbeda oleh UNIQUE di atas, jadi baris tingkat kabupaten dijaga indeks parsial ini.
+        Index("uq_nilai_spd_kabupaten", "periode_id", "indikator_id", unique=True,
+              postgresql_where=text("opd_id IS NULL")),
+        CheckConstraint("pilihan BETWEEN 0 AND 4", name="pilihan"),
+        CheckConstraint("verifikasi IN ('menunggu', 'diterima', 'ditolak')", name="verifikasi"),
     )
 
 
@@ -348,10 +396,10 @@ class NilaiSID(Base):
     indikator_id: Mapped[int] = _fk("indikator.id", "CASCADE")
 
     pilihan: Mapped[int] = mapped_column(SmallInteger, default=0, server_default=text("0"))
-    basis_ukur: Mapped[str] = _teks(2)                  # untuk indikator 33: basis a sampai f
+    basis_ukur: Mapped[str] = _teks(2)                  # untuk indikator 18 (kemanfaatan): basis a sampai f
     catatan: Mapped[str] = _teks_panjang()
     tautan: Mapped[str] = _teks(500)
-    # Nomor/tanggal surat bukti dukung; dipakai indikator 16, 17, 18, 20-24, 28, 31.
+    # Nomor/tanggal surat bukti dukung; dipakai indikator iga.INDIKATOR_PERLU_DOKUMEN.
     nomor_dokumen: Mapped[str] = _teks(150)
     tanggal_dokumen: Mapped[Optional[date]] = mapped_column(Date)
 
@@ -384,8 +432,8 @@ class NilaiSID(Base):
 
 class BerkasSID(Base):
     """Satu berkas bukti dukung untuk satu indikator SID pada satu inovasi. Penyaringan
-    ekstensi per indikator (PDF saja, PDF+gambar untuk 25/30, video untuk 35) dilakukan di
-    router unggah lewat iga.ekstensi_sid_diizinkan()."""
+    ekstensi per indikator (PDF, PDF+gambar, atau video) dilakukan di router unggah lewat
+    iga.ekstensi_sid_diizinkan()."""
 
     __tablename__ = "berkas_sid"
 

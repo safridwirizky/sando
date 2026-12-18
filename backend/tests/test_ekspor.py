@@ -12,8 +12,9 @@ from datetime import date
 from typing import Any
 
 from app import iga
+from app import konstanta as k
 from tests.fabrik import (
-    Api, Dunia, Pihak, buat_inovasi, buat_inovasi_terverifikasi, hitung, inovasi_lengkap)
+    Api, Dunia, Pihak, buat_inovasi, buat_inovasi_terverifikasi, buat_pengguna, hitung, inovasi_lengkap, masuk)
 
 TIPE_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 NAMA_CSV = re.compile(r'attachment; filename="inovasi-daerah-\d{4}-\d{2}-\d{2}\.csv"')
@@ -99,6 +100,28 @@ async def test_ekspor_terfilter_memuat_kolom_dan_nilai_yang_benar(dunia: Dunia, 
     assert isi[kolom["Layak IGA"]] == "Tidak"                                    # belum ada indikator yang diisi
     assert isi[kolom["Manfaat"]] == "Antrean pendek" and isi[kolom["Dampak/Hasil"]] == "Waktu tunggu turun"
     assert len(isi[kolom["Rancang Bangun"]].split()) == 300
+
+
+async def test_ekspor_terfilter_layak_iga_mengikuti_indeks_yang_dilihat_pengguna(
+        db: Any, dunia: Dunia, pihak: Pihak, klien: Any) -> None:
+    """Operator menilai IIPD (tanpa syarat umur); admin dan verifikator menilai IID kabupaten (dengan syarat
+    umur). Inovasi yang diterapkan sejak 2021 -- di luar jendela IID 2025-2026 -- "Ya" bagi operator,
+    "Tidak" bagi admin/verifikator; inovasi 2025 "Ya" bagi semuanya."""
+    lama = await buat_inovasi_terverifikasi(db, dunia, "DINKES", "Inovasi Lama", "Kesehatan", mulai=date(2021, 5, 1))
+    baru = await buat_inovasi_terverifikasi(db, dunia, "DINKES", "Inovasi Baru", "Kesehatan", mulai=date(2025, 6, 1))
+    await buat_pengguna(db, "uji_admin_ekspor", peran=k.ADMIN)
+    admin = await masuk(klien, "uji_admin_ekspor")
+
+    async def layak_iga(api: Api) -> dict[str, str]:
+        r = await api.post("/api/inovasi/ekspor", {"ids": [lama.id, baru.id]})
+        assert r.status_code == 200, r.text[:200]
+        baris = baca_csv(r.content)
+        kolom = {judul: i for i, judul in enumerate(baris[0])}
+        return {b[kolom["Nama Inovasi"]]: b[kolom["Layak IGA"]] for b in baris[1:]}
+
+    assert await layak_iga(pihak.op) == {"Inovasi Lama": "Ya", "Inovasi Baru": "Ya"}
+    assert await layak_iga(pihak.vr) == {"Inovasi Lama": "Tidak", "Inovasi Baru": "Ya"}
+    assert await layak_iga(admin) == {"Inovasi Lama": "Tidak", "Inovasi Baru": "Ya"}
 
 
 async def test_ekspor_terfilter_menjaga_urutan_dan_membuang_yang_tidak_terlihat(

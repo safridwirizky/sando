@@ -3,7 +3,7 @@
 Nama dan bentuk bidang SAMA dengan skema Django Ninja sebelumnya: frontend React
 bergantung padanya (frontend/src/types.ts). Beberapa aturan sengaja tidak diletakkan di
 skema melainkan di router karena kode galatnya harus 400, bukan 422: rentang ``pilihan``
-(0-3) dan kebijakan kata sandi.
+(SIPD dan SPD pemda 0-3, SPD perangkat daerah 0-4) dan kebijakan kata sandi.
 
 Batas panjang pada skema ``...In`` mengikuti lebar kolom basis data, supaya masukan yang
 terlalu panjang ditolak (422) dan tidak berakhir sebagai galat 500 dari PostgreSQL.
@@ -53,6 +53,7 @@ class ProfilOut(Skema):
     nama: str
     peran: str
     bisa_verifikasi: bool
+    is_admin_opd: bool = False     # operator Admin OPD: boleh membuka/mengisi Satuan Perangkat Daerah OPD-nya
     opd: OPDRingkas | None = None
 
 
@@ -65,6 +66,7 @@ class AkunOPDIn(Skema):
     opd_id: int
     nip: str = Field("", max_length=25)
     telepon: str = Field("", max_length=25)
+    is_admin_opd: bool = False
 
 
 class AkunOPDOut(Skema):
@@ -75,6 +77,12 @@ class AkunOPDOut(Skema):
     nip: str = ""
     telepon: str = ""
     is_active: bool
+    is_admin_opd: bool = False
+    esa_office: bool = False       # akun ditautkan ke Esa Office (login SSO), bukan akun sandi lokal
+
+
+class AdminOPDIn(Skema):
+    is_admin_opd: bool
 
 
 class ResetSandiIn(Skema):
@@ -100,9 +108,11 @@ class IndikatorOut(Skema):
     nama: str
     bobot: float
     wajib: bool
+    parameter_0: str = ""        # uraian skor 0 dan 4 hanya terisi pada indikator SPD
     parameter_1: str
     parameter_2: str
     parameter_3: str
+    parameter_4: str = ""
     panduan: str = ""
 
 
@@ -126,6 +136,7 @@ class BuktiOut(Skema):
     parameter_1: str
     parameter_2: str
     parameter_3: str
+    panduan: str = ""
     pilihan: int
     basis_ukur: str = ""
     skor: float
@@ -156,6 +167,7 @@ class NilaiSPDIn(Skema):
 
 
 class NilaiSPDOut(Skema):
+    """Satu indikator Satuan *Pemerintah* Daerah (IID kabupaten, nilai 0-3)."""
     indikator_id: int
     kode: str
     variabel: str
@@ -171,6 +183,46 @@ class NilaiSPDOut(Skema):
     keterangan: str = ""
     tautan: str = ""
     berkas: list[BerkasOut] = []
+
+
+class NilaiSPDPDOut(Skema):
+    """Satu indikator Satuan *Perangkat* Daerah (IIPD, nilai 0-4) satu PD, dengan uraian skor 0-4 dan
+    verifikasinya."""
+    indikator_id: int
+    kode: str
+    nomor: int
+    variabel: str
+    nama: str
+    bobot: float
+    wajib: bool
+    parameter_0: str
+    parameter_1: str
+    parameter_2: str
+    parameter_3: str
+    parameter_4: str
+    panduan: str = ""
+    pilihan: int
+    skor: float
+    skor_maks: float
+    keterangan: str = ""
+    tautan: str = ""
+    berkas: list[BerkasOut] = []
+    verifikasi: str
+    catatan_verifikator: str = ""
+    diperbarui_pada: datetime | None = None
+
+
+class SPDPDOut(Skema):
+    """Isian Satuan Perangkat Daerah satu PD: jumlah nilai 6 indikator (maks 24) dan Skor SPD = jumlah / 24 x
+    100, menurut klaim (bukti ada) dan menurut verifikasi (hanya baris yang diterima)."""
+    tahun: int
+    opd: OPDRingkas
+    indikator: list[NilaiSPDPDOut]
+    jumlah_nilai_klaim: float
+    jumlah_nilai_terverifikasi: float
+    jumlah_nilai_maks: float
+    skor_spd_klaim: float
+    skor_spd_terverifikasi: float
 
 
 class VerifikasiBuktiIn(Skema):
@@ -222,7 +274,8 @@ class InovasiRingkas(Skema):
     skor_terverifikasi: float
     persen_terverifikasi: int
     klasifikasi_kematangan: str
-    layak: bool
+    layak: bool                  # syarat IIPD: rancang bangun 300 kata + indikator mandatori terisi
+    layak_iid: bool = False      # ``layak`` dan memenuhi syarat umur IID kabupaten
     diperbarui_pada: datetime
 
 
@@ -252,6 +305,7 @@ class InovasiDetail(InovasiRingkas):
     pengembangan_terbaru: date | None = None
     bisa_diubah: bool
     masalah_kelayakan: list[str]
+    masalah_umur: list[str] = []     # syarat umur: hanya berlaku pada IID kabupaten
     wajib_belum_terisi: list[str]
     bukti: list[BuktiOut]
 
@@ -273,56 +327,113 @@ class HitunganOut(Skema):
 
 
 class ProyeksiOut(Skema):
-    """Proyeksi indeks inovasi.
+    """IIPD satu Perangkat Daerah/Unit Pelaksana (juknis IIPD Bab XI, diadaptasi dari IID):
 
-    mode "daerah": akun Admin/Verifikator, rumus Lampiran I butir XI.B penuh (termasuk SPD dan
-    syarat sebaran urusan wajib pelayanan dasar) atas seluruh inovasi daerah.
+        IIPD = (Skor SPD x 25,2%) + (Skor SIPD x 74,8%), skala 0-100
 
-    mode "perangkat_daerah": akun operator OPD, rumus khusus Perangkat Daerah -- tanpa SPD dan
-    tanpa syarat urusan wajib pelayanan dasar. Field skor_spd, skor_spd_maks, yandas_terpenuhi
-    dan yandas_kurang tidak berlaku dan bernilai None; yandas_terisi/yandas_kosong kosong.
-    """
-    mode: str
+    Skor SPD = jumlah nilai 6 indikator Satuan Perangkat Daerah / 24 x 100. Skor SIPD = (jumlah skor 20
+    indikator inovasi tahap Penerapan / MAKS(2, n) + skor Jumlah Inovasi) / 187 x 100; skor Jumlah Inovasi =
+    7,6 per inovasi Penerapan, paling banyak 10 inovasi (76). Semua angka sudah dibulatkan dua desimal."""
+    jumlah_inovasi: int                  # inovasi tahap Penerapan yang masuk hitungan (n)
+    jumlah_inovasi_dihitung: int         # paling banyak 10
+    sisa_batas_inovasi: int
+    pembagi: int                         # MAKS(2, n)
+    pembagi_minimal: int                 # 2
+    kursi_kosong: int                    # 2 dikurangi n (paling sedikit 0)
+    bukan_penerapan: int                 # inovasi Inisiatif/Uji Coba: belum dihitung
+    nilai_spd: float
+    nilai_spd_maks: float
+    skor_spd: float
+    rata_skor_sipd: float
+    skor_jumlah_inovasi: float
+    skor_jumlah_inovasi_maks: float
+    skor_sipd_mentah: float
+    skor_sipd_maks: float
+    skor_sipd: float
+    bobot_spd: float
+    bobot_sipd: float
+    kontribusi_spd: float
+    kontribusi_sipd: float
+    indeks: float
+    kategori: str
+
+
+class ProyeksiIIDOut(Skema):
+    """IID Kabupaten Rote Ndao (juknis IID Kemendagri, Surat BSKDN Bab XI.B), skala 0-100:
+
+        IID = (Skor SPD + rata-rata skor SID + skor Jumlah Inovasi) / 250 x 100
+
+    Skor SPD = 15 indikator Satuan Pemerintah Daerah (maks 63). Rata-rata skor SID = jumlah skor 20 indikator
+    tiap inovasi tahap Penerapan yang memenuhi syarat umur / MAKS(pembagi_minimal, n) (maks 111). Skor Jumlah
+    Inovasi = MIN(n, 200) x 0,38 (maks 76) dan baru diberikan bila urusan wajib pelayanan dasar yang dicakup
+    inovasi mencapai ``yandas_minimal``. ``pembagi_minimal`` dan ``yandas_minimal`` mengikuti tahun penilaian."""
     jumlah_inovasi: int
     pembagi: int
+    pembagi_minimal: int
     kursi_kosong: int
-    skor_spd: float | None = None
-    skor_spd_maks: float | None = None
+    skor_spd: float
+    skor_spd_maks: float
     rata_kematangan: float
     skor_jumlah_inovasi: float
     skor_jumlah_inovasi_maks: float
     skor_sid: float
+    skor_sid_maks: float
     skor_total: float
     skor_total_maks: float
     indeks: float
     kategori: str
-    yandas_terpenuhi: int | None = None
-    yandas_kurang: int | None = None
+    yandas_terpenuhi: int
+    yandas_minimal: int
+    yandas_kurang: int
     yandas_terisi: list[str] = []
     yandas_kosong: list[str] = []
+    bukan_penerapan: int                 # inovasi Inisiatif/Uji Coba: belum dihitung
+    di_luar_jendela: int                 # inovasi Penerapan yang umurnya tidak memenuhi syarat IID
+    jendela_umur: str | None = None      # mis. "1 Januari 2024 s.d. 31 Desember 2025"
 
 
 class RingkasanOut(Skema):
+    """Ringkasan dashboard.
+
+    ``mode`` = "iid": admin/verifikator tanpa memilih Perangkat Daerah -- indeks yang dihitung IID Kabupaten
+    (``iid_klaim``/``iid_terverifikasi``), ``opd`` kosong, hitungan inovasi mencakup seluruh daerah, dan
+    ``sebaran_kategori`` berisi jumlah PD tiap kategori IIPD terverifikasi.
+
+    ``mode`` = "iipd": operator (PD-nya sendiri) atau admin/verifikator yang memilih PD lewat ``opd_id`` --
+    indeks yang dihitung IIPD PD itu (``iipd_klaim``/``iipd_terverifikasi``), ``opd`` terisi, dan seluruh
+    hitungan dibatasi pada PD itu."""
     tahun: int
+    mode: str
+    opd: OPDRingkas | None = None
     total_inovasi: int
     layak: int
     menunggu_verifikasi: int
     terverifikasi: int
     opd_terlibat: int
     opd_belum_lapor: int
-    proyeksi_klaim: ProyeksiOut
-    proyeksi_terverifikasi: ProyeksiOut
+    iid_klaim: ProyeksiIIDOut | None = None
+    iid_terverifikasi: ProyeksiIIDOut | None = None
+    iipd_klaim: ProyeksiOut | None = None
+    iipd_terverifikasi: ProyeksiOut | None = None
+    sebaran_kategori: list[HitunganOut] = []
     per_tahapan: list[HitunganOut]
     per_bentuk: list[HitunganOut]
 
 
 class RekapOPDOut(Skema):
     opd: OPDRingkas
-    jumlah: int
+    jumlah: int                       # semua inovasi PD itu
+    penerapan: int                    # yang berada pada tahap Penerapan
     terverifikasi: int
     layak: int
-    rata_skor_klaim: float
-    rata_skor_terverifikasi: float
+    skor_spd_klaim: float
+    skor_spd_terverifikasi: float
+    skor_sipd_klaim: float
+    skor_sipd_terverifikasi: float
+    iipd_klaim: float
+    iipd_terverifikasi: float
+    kategori_klaim: str
+    kategori_terverifikasi: str
 
 
 class PesanOut(Skema):

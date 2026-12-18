@@ -13,7 +13,7 @@ import pytest
 from app import storage
 from app.config import Settings
 from app.storage import (
-    PenyimpananLokal, buat_penyimpanan, hapus_diam_diam, kunci_bukti, kunci_spd, nama_aman,
+    PenyimpananLokal, buat_penyimpanan, hapus_diam_diam, kunci_bukti, kunci_spd, kunci_spd_opd, nama_aman,
     nama_asli_bersih, tipe_isi,
 )
 
@@ -81,8 +81,34 @@ def test_kunci_bukti_berbentuk_tetap_dan_unik():
     assert re.fullmatch(pola, a) and re.fullmatch(pola, b) and a != b
 
 
-def test_kunci_spd():
-    assert re.fullmatch(r"spd/2026/[0-9a-f]{16}-nama\.pdf", kunci_spd(2026, "nama.pdf"))
+def test_kunci_spd_pemda_memuat_tahun_saja_dan_unik():
+    """Satuan Pemerintah Daerah (IID) milik seluruh kabupaten: tidak ada folder OPD."""
+    pola = r"spd/2026/[0-9a-f]{16}-nama\.pdf"
+    a, b = kunci_spd(2026, "nama.pdf"), kunci_spd(2026, "nama.pdf")
+    assert re.fullmatch(pola, a) and re.fullmatch(pola, b) and a != b
+
+
+def test_kunci_spd_pemda_tidak_bisa_menyusupkan_jalur_lewat_nama():
+    kunci = kunci_spd(2026, "../../sk.pdf")
+    bagian = kunci.split("/")
+    assert len(bagian) == 3 and bagian[:2] == ["spd", "2026"] and ".." not in bagian and "" not in bagian
+    assert not kunci.startswith("/") and "\\" not in kunci
+
+
+def test_kunci_spd_opd_memuat_tahun_dan_kode_opd_dan_unik():
+    """Satuan Perangkat Daerah (IIPD) dinilai per PD: berkasnya disimpan di bawah kode OPD-nya."""
+    pola = r"spd/2026/DINKES/[0-9a-f]{16}-nama\.pdf"
+    a, b = kunci_spd_opd(2026, "DINKES", "nama.pdf"), kunci_spd_opd(2026, "DINKES", "nama.pdf")
+    assert re.fullmatch(pola, a) and re.fullmatch(pola, b) and a != b
+
+
+@pytest.mark.parametrize("kode", ["../../x", "..", "", "A/B", "DINAS KES/../x", "\\\\server\\share", "a\x00b"])
+def test_kode_opd_pada_kunci_spd_opd_tidak_bisa_menyusupkan_jalur(kode):
+    kunci = kunci_spd_opd(2026, kode, "../../sk.pdf")
+    bagian = kunci.split("/")
+    assert len(bagian) == 4 and bagian[:2] == ["spd", "2026"]
+    assert ".." not in bagian and "" not in bagian
+    assert not kunci.startswith("/") and "\\" not in kunci and "\x00" not in kunci
 
 
 @pytest.mark.parametrize("kode", ["../../x", "..", "", "A/B", "DINAS KES/../x", "\\\\server\\share", "a\x00b"])

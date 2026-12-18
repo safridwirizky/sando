@@ -92,6 +92,8 @@ export const SPDView: React.FC<SPDViewProps> = ({ spdData, onUpdateSpd, onUpload
           <p className="text-xs text-slate-500 mt-1 max-w-xl">
             20 baris skor institusi, SDM, dan ekosistem inovasi tingkat daerah. Diisi langsung oleh
             Bapperida, satu nilai per periode &mdash; tidak melalui alur klaim/verifikasi terpisah.
+            Skor ini dipakai menghitung IID Kabupaten Rote Ndao; isian Satuan Perangkat Daerah tiap OPD
+            (untuk IIPD) ada di halaman tersendiri.
           </p>
         </div>
 

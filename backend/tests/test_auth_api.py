@@ -22,7 +22,8 @@ PESAN_SALAH = {"detail": "Nama pengguna atau kata sandi salah."}
 
 # Rute yang sengaja terbuka untuk pengunjung yang belum masuk.
 PUBLIK = {("POST", "/api/auth/masuk"), ("GET", "/api/auth/opsi"), ("GET", "/api/auth/esa/mulai"),
-          ("GET", "/api/auth/esa/callback"), ("POST", "/api/auth/esa/tukar")}
+          ("GET", "/api/auth/esa/callback"), ("POST", "/api/auth/esa/tukar"),
+          ("GET", "/api/health"), ("HEAD", "/api/health")}      # pemeriksaan hidup untuk pinger dan Docker
 
 # Seluruh rute yang tampil di OpenAPI (mulai/callback Esa Office sengaja tersembunyi: navigasi browser).
 # Dipakai frontend (frontend/src/api.ts); rute yang hilang diam-diam berarti layar yang rusak.
@@ -30,9 +31,12 @@ PERMUKAAN_API = {
     "DELETE /api/inovasi/{inovasi_id}",
     "DELETE /api/inovasi/{inovasi_id}/nilai/{indikator_id}/berkas/{berkas_id}",
     "DELETE /api/spd/{indikator_id}/berkas/{berkas_id}",
+    "DELETE /api/spd-opd/{indikator_id}/berkas/{berkas_id}",
     "GET /api/akun-opd", "GET /api/auth/opsi", "GET /api/auth/saya", "GET /api/ekspor/iga",
-    "GET /api/indikator", "GET /api/inovasi", "GET /api/inovasi/{inovasi_id}", "GET /api/opd",
-    "GET /api/periode", "GET /api/spd", "GET /api/statistik/opd", "GET /api/statistik/ringkasan",
+    "GET /api/health", "GET /api/indikator", "GET /api/inovasi", "GET /api/inovasi/{inovasi_id}",
+    "GET /api/opd",
+    "GET /api/periode", "GET /api/spd", "GET /api/spd-opd", "GET /api/statistik/opd",
+    "GET /api/statistik/ringkasan",
     "POST /api/akun-opd", "POST /api/akun-opd/{user_id}/aktifkan",
     "POST /api/akun-opd/{user_id}/nonaktifkan", "POST /api/akun-opd/{user_id}/reset-sandi",
     "POST /api/auth/esa/tukar", "POST /api/auth/masuk", "POST /api/inovasi",
@@ -41,8 +45,10 @@ PERMUKAAN_API = {
     "POST /api/inovasi/{inovasi_id}/nilai/{indikator_id}/berkas",
     "POST /api/inovasi/{inovasi_id}/nilai/{indikator_id}/verifikasi",
     "POST /api/inovasi/{inovasi_id}/verifikasi", "POST /api/spd/{indikator_id}/berkas",
+    "POST /api/spd-opd/{indikator_id}/berkas", "POST /api/spd-opd/{indikator_id}/verifikasi",
+    "PUT /api/akun-opd/{user_id}/admin-opd",
     "PUT /api/inovasi/{inovasi_id}", "PUT /api/inovasi/{inovasi_id}/nilai/{indikator_id}",
-    "PUT /api/spd/{indikator_id}",
+    "PUT /api/spd/{indikator_id}", "PUT /api/spd-opd/{indikator_id}",
 }
 
 
@@ -92,7 +98,8 @@ async def test_semua_rute_non_publik_wajib_login(app_tanpa_db: Any) -> None:
     import httpx
 
     rute = rute_api(app_tanpa_db)
-    assert len(rute) == len(PERMUKAAN_API) + 2               # ditambah mulai dan callback yang tersembunyi
+    # ditambah mulai dan callback yang tersembunyi, serta HEAD /api/health (OpenAPI tidak menghitung HEAD)
+    assert len(rute) == len(PERMUKAAN_API) + 3
     transport = httpx.ASGITransport(app=app_tanpa_db)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as klien:
         for metode, path in rute:
@@ -150,7 +157,8 @@ async def test_masuk_berhasil_mengembalikan_token_yang_sah(db: Any, opd: Any, kl
 
     saya = (await Api(klien, isi["akses"]).get("/api/auth/saya")).json()
     assert saya == {"id": u.id, "username": "uji_op", "nama": "Operator Uji", "peran": "operator",
-                    "bisa_verifikasi": False, "opd": {"id": opd.id, "kode": "UJIAUTH", "nama": "Dinas Uji Auth"}}
+                    "bisa_verifikasi": False, "is_admin_opd": False,
+                    "opd": {"id": opd.id, "kode": "UJIAUTH", "nama": "Dinas Uji Auth"}}
     baris = await ambil(db, Pengguna, Pengguna.username == "uji_op")
     assert baris.terakhir_masuk is not None and abs((baris.terakhir_masuk - sebelum).total_seconds()) < 60
     assert await hitung(db, LogAktivitas, LogAktivitas.aksi == "masuk", LogAktivitas.pengguna_id == u.id) == 1

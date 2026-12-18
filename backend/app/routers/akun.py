@@ -3,6 +3,10 @@
 Verifikator/admin ("akun daerah") membuat dan mengelola akun operator OPD ("akun perangkat
 daerah") langsung dari SANDO. Akun verifikator/admin sendiri dibuat lewat CLI
 (``python -m app.cli pengguna-buat``) -- batas kepercayaan yang lebih tinggi.
+
+Semua ASN boleh masuk lewat Esa Office dan otomatis menjadi operator OPD-nya, tetapi hanya operator yang
+ditandai ``is_admin_opd`` (Admin OPD) yang boleh mengisi Satuan Perangkat Daerah OPD-nya (lihat
+``PUT /akun-opd/{id}/admin-opd``); tandanya tidak pernah diubah oleh login Esa Office.
 """
 from typing import cast
 
@@ -16,7 +20,7 @@ from ..deps import Db, Esa, Verifikator
 from ..esa_office import KlienEsaOffice
 from ..layanan import opd_ringkas, tidak_ditemukan
 from ..models import OPD, Pengguna, catat
-from ..schemas import AkunOPDIn, AkunOPDOut, PesanOut, ResetSandiIn
+from ..schemas import AdminOPDIn, AkunOPDIn, AkunOPDOut, PesanOut, ResetSandiIn
 from ..security import galat_kebijakan_sandi, hash_sandi
 
 router = APIRouter(prefix="/akun-opd", tags=["akun-opd"])
@@ -26,7 +30,8 @@ def akun_ringkas(pengguna: Pengguna, opd: OPD) -> dict:
     return {
         "id": pengguna.id, "username": pengguna.username, "nama": pengguna.nama_tampil,
         "opd": opd_ringkas(opd), "nip": pengguna.nip, "telepon": pengguna.telepon,
-        "is_active": pengguna.is_active,
+        "is_active": pengguna.is_active, "is_admin_opd": pengguna.is_admin_opd,
+        "esa_office": bool(pengguna.external_subject),
     }
 
 
@@ -71,16 +76,33 @@ async def buat_akun_opd(data: AkunOPDIn, pengguna: Verifikator, db: Db, esa: Esa
         raise HTTPException(400, "Username sudah dipakai.")
     validasi_sandi(data.password)
     baru = Pengguna(username=data.username, peran=k.OPERATOR, opd_id=opd.id, nama=data.nama_depan,
-                    nip=data.nip, telepon=data.telepon, password_hash=await hash_sandi(data.password))
+                    nip=data.nip, telepon=data.telepon, is_admin_opd=data.is_admin_opd,
+                    password_hash=await hash_sandi(data.password))
     db.add(baru)
     try:
         await db.flush()
     except IntegrityError:                  # balapan dengan permintaan lain yang membuat username sama
         await db.rollback()
         raise HTTPException(400, "Username sudah dipakai.") from None
-    catat(db, pengguna, "buat akun operator", baru.id, f"{baru.username} ({opd.kode})")
+    catat(db, pengguna, "buat akun operator", baru.id,
+          f"{baru.username} ({opd.kode})" + (", Admin OPD" if baru.is_admin_opd else ""))
     await db.commit()
     return akun_ringkas(baru, opd)
+
+
+@router.put("/{user_id}/admin-opd", response_model=AkunOPDOut)
+async def atur_admin_opd(user_id: int, data: AdminOPDIn, pengguna: Verifikator, db: Db) -> dict:
+    """Tetapkan atau cabut status Admin OPD (boleh mengisi Satuan Perangkat Daerah OPD-nya). Berlaku untuk
+    akun sandi lokal maupun akun yang masuk lewat Esa Office."""
+    akun = (await db.execute(
+        select(Pengguna).join(Pengguna.opd).options(contains_eager(Pengguna.opd))
+        .where(Pengguna.id == user_id, Pengguna.peran == k.OPERATOR))).scalar_one_or_none()
+    if akun is None:
+        raise tidak_ditemukan()
+    akun.is_admin_opd = data.is_admin_opd
+    catat(db, pengguna, "jadikan Admin OPD" if data.is_admin_opd else "cabut Admin OPD", akun.id, akun.username)
+    await db.commit()
+    return akun_ringkas(akun, cast(OPD, akun.opd))
 
 
 @router.post("/{user_id}/nonaktifkan", response_model=PesanOut)

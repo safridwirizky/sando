@@ -51,7 +51,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
           Klasifikasi Kesiapan Inovasi
         </h1>
         <p className="text-sm text-slate-500 mt-1 max-w-2xl">
-          Setiap inovasi dikelompokkan menurut skor klaim SID-nya sendiri (skala 0-111), supaya
+          Setiap inovasi dikelompokkan menurut skor klaim SIPD-nya sendiri (skala 0-111), supaya
           terlihat cepat inovasi mana yang masih perlu dikejar sebelum masa pelaporan ditutup.
           Klasifikasi ini terpisah dari status verifikasi dan syarat kelayakan resmi IGA.
         </p>
